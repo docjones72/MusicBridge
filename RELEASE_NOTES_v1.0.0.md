@@ -12,7 +12,7 @@ First public release of SpotifyBridge: see the Spotify song you're playing insid
 **SHA-256 of `SpotifyBridgeCompanion.exe`:**
 
 ```
-795C13D8F7D4EFF0A9C1D98E57B01471A562C84CCB98A337A667F5F59229FB36
+101E8C75E0FCDC68CB14BCC74587CA2C84E45FCB80952115CEEADD316C176A4E
 ```
 
 To check your download, run this in PowerShell in the folder you saved it to. It should print the same value:
