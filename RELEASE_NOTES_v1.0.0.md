@@ -12,7 +12,7 @@ First public release of SpotifyBridge: see the Spotify song you're playing insid
 **SHA-256 of `SpotifyBridgeCompanion.exe`:**
 
 ```
-82648C7E9458AE31777DB92689D9B6D69F888288D670A17DED9F30F04D6D8A25
+795C13D8F7D4EFF0A9C1D98E57B01471A562C84CCB98A337A667F5F59229FB36
 ```
 
 To check your download, run this in PowerShell in the folder you saved it to. It should print the same value:
@@ -39,6 +39,9 @@ To check your download, run this in PowerShell in the folder you saved it to. It
 - Shows which addon folder it is writing to
 - Offers to start Spotify if it isn't running
 - Keeps a list of songs it has sent to the game
+- Minimizes to the system tray; hover the tray icon to see the current song, right-click it to show the window, start Spotify or quit
+- The X button asks once whether to quit or minimize to the tray, with a Remember my choice option
+- Optional **Start with Windows** from the tray menu (off by default; starts quietly in the tray)
 - Logs to `%APPDATA%\SpotifyBridgeCompanion\companion.log`
 
 ## Good to know

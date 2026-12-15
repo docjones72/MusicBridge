@@ -84,6 +84,8 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
    ...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\Slots\
    ```
 5. The first time you run it, point the app at your `SpotifyBridge` addon folder if it can't find it.
+6. **Keep it out of the way:** minimize the companion and it hides in the system tray (the icons by the clock, or under the **^** arrow). Left-click the tray icon to bring the window back, or right-click it to quit. The window's **X** button asks whether to quit or minimize to the tray; tick **Remember my choice** to skip the question, and change it later from the tray menu.
+7. **Optional:** right-click the tray icon → **Start with Windows**, so it's always ready before you launch WoW. It starts quietly in the tray. Untick it to turn it off, or switch it off in Windows **Settings → Apps → Startup**.
 
 ---
 

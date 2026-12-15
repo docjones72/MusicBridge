@@ -284,26 +284,368 @@ def _run_refresh_hotkey_listener(app_ui, stop_event):
         user32.UnregisterHotKey(None, HOTKEY_ID_REFRESH)
 
 
-def load_saved_addon_dir():
+def load_config():
+    """All saved settings as a dict (empty if there is no usable file)."""
     try:
         if os.path.exists(CONFIG_PATH):
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                saved = data.get("addon_dir", "")
-                if saved and os.path.isdir(saved):
-                    return saved
+            if isinstance(data, dict):
+                return data
     except Exception:
         pass
+    return {}
+
+
+def update_config(**changes):
+    """Merge changes into the saved settings and return the result."""
+    data = load_config()
+    data.update(changes)
+    try:
+        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        tmp_path = CONFIG_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_path, CONFIG_PATH)
+    except Exception:
+        log_msg("Could not save settings:\n" + traceback.format_exc())
+    return data
+
+
+def load_saved_addon_dir():
+    saved = load_config().get("addon_dir", "")
+    if saved and os.path.isdir(saved):
+        return saved
     return None
 
 
 def save_addon_dir(addon_dir):
+    update_config(addon_dir=addon_dir)
+
+
+# ---------------------------------------------------------------------------
+# Start with Windows (a value under the current user's Run key; no admin needed)
+# ---------------------------------------------------------------------------
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_VALUE = "SpotifyBridgeCompanion"
+TRAY_ARG = "--tray"   # start hidden in the tray (used when Windows starts the app)
+
+
+def _autostart_command():
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" {TRAY_ARG}'
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    exe = pythonw if os.path.isfile(pythonw) else sys.executable
+    return f'"{exe}" "{os.path.abspath(__file__)}" {TRAY_ARG}'
+
+
+def is_autostart_enabled():
     try:
-        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump({"addon_dir": addon_dir}, f, indent=2)
-    except Exception:
-        pass
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, AUTOSTART_VALUE)
+            return True
+    except OSError:
+        return False
+
+
+def set_autostart(enabled):
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                winreg.SetValueEx(key, AUTOSTART_VALUE, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_VALUE)
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        log_msg("Could not change Start with Windows:\n" + traceback.format_exc())
+        return False
+
+
+# ---------------------------------------------------------------------------
+# System tray icon (plain Win32 through ctypes, so no extra packages)
+# ---------------------------------------------------------------------------
+
+WM_NULL = 0x0000
+WM_DESTROY = 0x0002
+WM_CLOSE = 0x0010
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONUP = 0x0205
+WM_TRAYICON = 0x0400 + 20   # WM_USER + 20
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x01, 0x02, 0x04, 0x10
+NIIF_INFO = 0x01
+MF_STRING, MF_CHECKED, MF_SEPARATOR = 0x0000, 0x0008, 0x0800
+TPM_RIGHTBUTTON, TPM_NONOTIFY, TPM_RETURNCMD = 0x0002, 0x0080, 0x0100
+IMAGE_ICON, LR_LOADFROMFILE = 1, 0x0010
+SM_CXSMICON, SM_CYSMICON = 49, 50
+IDI_APPLICATION = 32512
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("hWnd", wintypes.HWND),
+        ("uID", wintypes.UINT),
+        ("uFlags", wintypes.UINT),
+        ("uCallbackMessage", wintypes.UINT),
+        ("hIcon", wintypes.HICON),
+        ("szTip", wintypes.WCHAR * 128),
+        ("dwState", wintypes.DWORD),
+        ("dwStateMask", wintypes.DWORD),
+        ("szInfo", wintypes.WCHAR * 256),
+        ("uVersion", wintypes.UINT),
+        ("szInfoTitle", wintypes.WCHAR * 64),
+        ("dwInfoFlags", wintypes.DWORD),
+        ("guidItem", _GUID),
+        ("hBalloonIcon", wintypes.HICON),
+    ]
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+    ]
+
+
+_TRAY_API = None
+
+
+def _tray_api():
+    """Private user32/shell32/kernel32 handles with 64-bit-safe signatures."""
+    global _TRAY_API
+    if _TRAY_API is not None:
+        return _TRAY_API
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    s = ctypes.WinDLL("shell32", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    W = wintypes
+    u.DefWindowProcW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    u.DefWindowProcW.restype = LRESULT
+    u.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+    u.RegisterClassW.restype = W.ATOM
+    u.CreateWindowExW.argtypes = [
+        W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, W.HWND, W.HMENU, W.HINSTANCE, W.LPVOID,
+    ]
+    u.CreateWindowExW.restype = W.HWND
+    u.DestroyWindow.argtypes = [W.HWND]
+    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    u.GetMessageW.argtypes = [ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT]
+    u.GetMessageW.restype = W.BOOL
+    u.TranslateMessage.argtypes = [ctypes.POINTER(W.MSG)]
+    u.DispatchMessageW.argtypes = [ctypes.POINTER(W.MSG)]
+    u.DispatchMessageW.restype = LRESULT
+    u.PostQuitMessage.argtypes = [ctypes.c_int]
+    u.RegisterWindowMessageW.argtypes = [W.LPCWSTR]
+    u.RegisterWindowMessageW.restype = W.UINT
+    u.CreatePopupMenu.restype = W.HMENU
+    u.AppendMenuW.argtypes = [W.HMENU, W.UINT, ctypes.c_size_t, W.LPCWSTR]
+    u.SetMenuDefaultItem.argtypes = [W.HMENU, W.UINT, W.UINT]
+    u.TrackPopupMenu.argtypes = [
+        W.HMENU, W.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HWND, W.LPVOID,
+    ]
+    u.TrackPopupMenu.restype = W.BOOL
+    u.DestroyMenu.argtypes = [W.HMENU]
+    u.GetCursorPos.argtypes = [ctypes.POINTER(W.POINT)]
+    u.SetForegroundWindow.argtypes = [W.HWND]
+    u.GetSystemMetrics.argtypes = [ctypes.c_int]
+    u.LoadImageW.argtypes = [W.HINSTANCE, W.LPCWSTR, W.UINT, ctypes.c_int, ctypes.c_int, W.UINT]
+    u.LoadImageW.restype = W.HANDLE
+    u.LoadIconW.argtypes = [W.HINSTANCE, W.LPVOID]
+    u.LoadIconW.restype = W.HICON
+    u.DestroyIcon.argtypes = [W.HICON]
+    s.Shell_NotifyIconW.argtypes = [W.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+    s.Shell_NotifyIconW.restype = W.BOOL
+    k.GetModuleHandleW.argtypes = [W.LPCWSTR]
+    k.GetModuleHandleW.restype = W.HMODULE
+    _TRAY_API = (u, s, k)
+    return _TRAY_API
+
+
+class TrayIcon:
+    """Notification-area icon with its own hidden window and message loop.
+
+    menu_items() and on_command(cmd_id) / on_left_click() run on the tray
+    thread; callers hand work to Tk with root.after.
+    """
+
+    CLASS_NAME = "SpotifyBridgeTrayWindow"
+
+    def __init__(self, icon_path, tooltip, menu_items, on_command, on_left_click):
+        self.icon_path = icon_path
+        self.tooltip = tooltip
+        self.menu_items = menu_items
+        self.on_command = on_command
+        self.on_left_click = on_left_click
+        self.hwnd = None
+        self.hicon = None
+        self._own_icon = False
+        self._taskbar_created = None
+        self._wndproc = WNDPROC(self._wnd_proc)   # keep a reference for the callback
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+        self._ready.wait(timeout=5.0)
+        return bool(self.hwnd)
+
+    def stop(self):
+        if self.hwnd:
+            u, _, _ = _tray_api()
+            u.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+            self._thread.join(timeout=2.0)
+
+    def set_tooltip(self, text):
+        self.tooltip = text
+        if self.hwnd:
+            self._notify_icon(NIM_MODIFY, NIF_TIP)
+
+    def notify(self, title, text):
+        """Show a Windows notification from the tray icon."""
+        if self.hwnd:
+            self._notify_icon(NIM_MODIFY, NIF_INFO, info_title=title, info_text=text)
+
+    def _notify_icon(self, action, flags, info_title="", info_text=""):
+        _, s, _ = _tray_api()
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = self.hwnd
+        nid.uID = 1
+        nid.uFlags = flags
+        nid.uCallbackMessage = WM_TRAYICON
+        nid.hIcon = self.hicon
+        nid.szTip = (self.tooltip or "")[:127]
+        if flags & NIF_INFO:
+            nid.szInfoTitle = info_title[:63]
+            nid.szInfo = info_text[:255]
+            nid.dwInfoFlags = NIIF_INFO
+        return s.Shell_NotifyIconW(action, ctypes.byref(nid))
+
+    def _load_icon(self, u):
+        try:
+            cx = u.GetSystemMetrics(SM_CXSMICON) or 16
+            cy = u.GetSystemMetrics(SM_CYSMICON) or 16
+            handle = u.LoadImageW(None, self.icon_path, IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
+            if handle:
+                self._own_icon = True
+                return handle
+        except Exception:
+            pass
+        return u.LoadIconW(None, IDI_APPLICATION)
+
+    def _run(self):
+        try:
+            u, _, k = _tray_api()
+            hinst = k.GetModuleHandleW(None)
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = self._wndproc
+            wc.hInstance = hinst
+            wc.lpszClassName = self.CLASS_NAME
+            u.RegisterClassW(ctypes.byref(wc))
+            self._taskbar_created = u.RegisterWindowMessageW("TaskbarCreated")
+            hwnd = u.CreateWindowExW(
+                0, self.CLASS_NAME, "SpotifyBridge tray", 0, 0, 0, 0, 0, None, None, hinst, None
+            )
+            if not hwnd:
+                log_msg(f"Tray: could not create window (error {ctypes.get_last_error()}).")
+                return
+            self.hicon = self._load_icon(u)
+            self.hwnd = hwnd
+            if not self._notify_icon(NIM_ADD, NIF_MESSAGE | NIF_ICON | NIF_TIP):
+                log_msg("Tray: Shell_NotifyIcon(NIM_ADD) failed; will retry when Explorer restarts.")
+        except Exception:
+            log_msg("Tray icon setup failed:\n" + traceback.format_exc())
+            self.hwnd = None
+            return
+        finally:
+            self._ready.set()
+
+        msg = wintypes.MSG()
+        while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            u.TranslateMessage(ctypes.byref(msg))
+            u.DispatchMessageW(ctypes.byref(msg))
+
+    def _show_menu(self, hwnd):
+        u, _, _ = _tray_api()
+        menu = u.CreatePopupMenu()
+        try:
+            default_id = None
+            for item in self.menu_items():
+                if item is None:
+                    u.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                    continue
+                cmd_id, text, checked = item
+                if default_id is None:
+                    default_id = cmd_id
+                u.AppendMenuW(menu, MF_STRING | (MF_CHECKED if checked else 0), cmd_id, text)
+            if default_id is not None:
+                u.SetMenuDefaultItem(menu, default_id, 0)
+            pt = wintypes.POINT()
+            u.GetCursorPos(ctypes.byref(pt))
+            u.SetForegroundWindow(hwnd)   # so the menu closes when you click elsewhere
+            cmd = u.TrackPopupMenu(
+                menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, None
+            )
+            u.PostMessageW(hwnd, WM_NULL, 0, 0)
+        finally:
+            u.DestroyMenu(menu)
+        if cmd:
+            self.on_command(cmd)
+
+    def _wnd_proc(self, hwnd, msg, wparam, lparam):
+        u, s, _ = _tray_api()
+        try:
+            if msg == WM_TRAYICON:
+                event = (lparam or 0) & 0xFFFF
+                if event == WM_LBUTTONUP:
+                    self.on_left_click()
+                elif event == WM_RBUTTONUP:
+                    self._show_menu(hwnd)
+                return 0
+            if self._taskbar_created and msg == self._taskbar_created:
+                # Explorer restarted: put the icon back.
+                self._notify_icon(NIM_ADD, NIF_MESSAGE | NIF_ICON | NIF_TIP)
+                return 0
+            if msg == WM_CLOSE:
+                self._notify_icon(NIM_DELETE, 0)
+                if self._own_icon and self.hicon:
+                    u.DestroyIcon(self.hicon)
+                    self._own_icon = False
+                u.DestroyWindow(hwnd)
+                return 0
+            if msg == WM_DESTROY:
+                self.hwnd = None
+                u.PostQuitMessage(0)
+                return 0
+        except Exception:
+            log_msg("Tray message failed:\n" + traceback.format_exc())
+        return u.DefWindowProcW(hwnd, msg, wparam, lparam)
 
 
 def _normalize_addon_selection(selected_path):
@@ -667,13 +1009,25 @@ class CompanionAppUI:
     REFRESH_TOOLTIP = "Force re-check Spotify and re-render the next TGA slots."
     START_SPOTIFY_TOOLTIP = "Launch Spotify when it is not currently running."
 
-    def __init__(self, root, slots_dir):
+    TRAY_SHOW = 1001
+    TRAY_START_SPOTIFY = 1002
+    TRAY_CLOSE_QUITS = 1003
+    TRAY_CLOSE_HIDES = 1004
+    TRAY_AUTOSTART = 1005
+    TRAY_QUIT = 1006
+
+    def __init__(self, root, slots_dir, start_hidden=False):
         self.root = root
         self.slots_dir = slots_dir
+        self.config = load_config()
+        self.tray = None
+        self._closing = False
+        self._close_dialog = None
         self.root.title(f"SpotifyBridge Companion v{APP_VERSION}")
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        self.icon_path = os.path.join(base, "SpotifyBridge.ico")
         try:
-            base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-            self.root.iconbitmap(os.path.join(base, "SpotifyBridge.ico"))
+            self.root.iconbitmap(self.icon_path)
         except Exception:
             pass
         self.root.geometry("620x380")
@@ -703,7 +1057,211 @@ class CompanionAppUI:
         )
         self.hotkey_thread.start()
 
-        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.root.protocol("WM_DELETE_WINDOW", self.on_window_close)
+        self._start_tray()
+
+        # Keep the Start with Windows entry pointing at wherever the app lives now.
+        if is_autostart_enabled():
+            set_autostart(True)
+
+        if start_hidden and self.tray is not None:
+            log_msg("Started in the tray.")
+        else:
+            self.root.deiconify()
+
+    # ----- tray, close and startup behaviour -----
+
+    def _start_tray(self):
+        tray = TrayIcon(
+            self.icon_path,
+            f"SpotifyBridge Companion v{APP_VERSION}",
+            self._tray_menu_items,
+            self._on_tray_command,
+            lambda: self.root.after(0, self.show_window),
+        )
+        if tray.start():
+            self.tray = tray
+            self.root.bind("<Unmap>", self._on_unmap)
+        else:
+            log_msg("Tray icon unavailable; minimize and close work as normal.")
+        self._refresh_hint()
+
+    def _tray_menu_items(self):
+        # Runs on the tray thread when the menu opens.
+        close_action = self.config.get("close_action")
+        items = [(self.TRAY_SHOW, "Show SpotifyBridge", False)]
+        if self.running and not is_spotify_open():
+            items.append((self.TRAY_START_SPOTIFY, "Start Spotify", False))
+        items += [
+            None,
+            (self.TRAY_CLOSE_QUITS, "When I click X: Quit", close_action == "quit"),
+            (self.TRAY_CLOSE_HIDES, "When I click X: Minimize to tray", close_action == "tray"),
+            (self.TRAY_AUTOSTART, "Start with Windows", is_autostart_enabled()),
+            None,
+            (self.TRAY_QUIT, "Quit SpotifyBridge", False),
+        ]
+        return items
+
+    def _on_tray_command(self, cmd_id):
+        actions = {
+            self.TRAY_SHOW: self.show_window,
+            self.TRAY_START_SPOTIFY: self._tray_start_spotify,
+            self.TRAY_CLOSE_QUITS: lambda: self._set_close_action("quit"),
+            self.TRAY_CLOSE_HIDES: lambda: self._set_close_action("tray"),
+            self.TRAY_AUTOSTART: self._toggle_autostart,
+            self.TRAY_QUIT: self.on_close,
+        }
+        action = actions.get(cmd_id)
+        if action:
+            self.root.after(0, action)
+
+    def _on_unmap(self, event):
+        if event.widget is self.root and not self._closing:
+            self.root.after_idle(self._hide_if_minimized)
+
+    def _hide_if_minimized(self):
+        try:
+            if not self._closing and self.root.state() == "iconic":
+                self.hide_to_tray()
+        except tk.TclError:
+            pass
+
+    def hide_to_tray(self):
+        if self.tray is None:
+            self.root.iconify()
+            return
+        self.root.withdraw()
+        if not self.config.get("tray_notice_shown"):
+            self.tray.notify(
+                "SpotifyBridge is still running",
+                "It's in the system tray. Right-click the icon to show it or quit.",
+            )
+            self.config = update_config(tray_notice_shown=True)
+
+    def show_window(self):
+        if self._closing:
+            return
+        self.root.deiconify()
+        self.root.state("normal")
+        self.root.lift()
+        try:
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
+    def _tray_start_spotify(self):
+        if is_spotify_open(max_age=0):
+            return
+        if launch_spotify():
+            self.status_var.set("Status: Starting Spotify...")
+        else:
+            self.show_window()
+            messagebox.showwarning(
+                "Could Not Launch Spotify",
+                "Could not automatically launch Spotify.\nPlease open Spotify manually.",
+                parent=self.root,
+            )
+
+    def _set_close_action(self, action):
+        self.config = update_config(close_action=action)
+        self._refresh_hint()
+
+    def _toggle_autostart(self):
+        enable = not is_autostart_enabled()
+        if not set_autostart(enable):
+            self.show_window()
+            messagebox.showwarning(
+                "Start with Windows",
+                "Windows didn't allow that change. Details are in companion.log.",
+                parent=self.root,
+            )
+            return
+        log_msg("Start with Windows " + ("on." if enable else "off."))
+
+    def _refresh_hint(self):
+        if not hasattr(self, "hint_var"):
+            return
+        if self.tray is None:
+            self.hint_var.set("")
+        elif self.config.get("close_action") == "tray":
+            self.hint_var.set("Minimize or close to hide in the tray  ·  Quit from the tray icon")
+        else:
+            self.hint_var.set("Minimize to hide in the tray  ·  Close to quit")
+
+    def on_window_close(self):
+        """The window's X button."""
+        if self._closing:
+            return
+        if self.tray is None:
+            self.on_close()
+            return
+        action = self.config.get("close_action")
+        if action == "tray":
+            self.hide_to_tray()
+        elif action == "quit":
+            self.on_close()
+        else:
+            self._ask_close_action()
+
+    def _ask_close_action(self):
+        if self._close_dialog is not None and self._close_dialog.winfo_exists():
+            self._close_dialog.lift()
+            return
+        dlg = tk.Toplevel(self.root)
+        self._close_dialog = dlg
+        dlg.withdraw()
+        dlg.title("SpotifyBridge")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.configure(bg=self.root.cget("bg"))
+        try:
+            dlg.iconbitmap(self.icon_path)
+        except Exception:
+            pass
+
+        body = ttk.Frame(dlg, padding=(18, 16, 18, 14))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Close SpotifyBridge?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(
+            body,
+            text="Songs will stop updating in WoW while the companion is closed.",
+            wraplength=360,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 12))
+
+        remember = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, text="Remember my choice", variable=remember).pack(anchor="w", pady=(0, 14))
+
+        def finish(action):
+            dlg.destroy()
+            self._close_dialog = None
+            if remember.get():
+                self._set_close_action(action)
+            if action == "quit":
+                self.on_close()
+            else:
+                self.hide_to_tray()
+
+        def cancel():
+            dlg.destroy()
+            self._close_dialog = None
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        tray_btn = ttk.Button(buttons, text="Minimize to tray", command=lambda: finish("tray"))
+        tray_btn.pack(side="right")
+        ttk.Button(buttons, text="Quit", width=10, command=lambda: finish("quit")).pack(side="right", padx=(0, 8))
+
+        dlg.protocol("WM_DELETE_WINDOW", cancel)
+        dlg.bind("<Escape>", lambda _e: cancel())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 3
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.deiconify()
+        apply_titlebar_theme(dlg, bool(self._is_dark_theme))
+        dlg.grab_set()
+        tray_btn.focus_set()
 
     def _apply_windows_theme(self, force=False):
         is_dark = is_windows_dark_mode()
@@ -751,6 +1309,9 @@ class CompanionAppUI:
         style.configure("TLabel", background=bg, foreground=fg)
         style.configure("TLabelframe", background=bg, foreground=fg, bordercolor=border)
         style.configure("TLabelframe.Label", background=bg, foreground=muted)
+        style.configure("Hint.TLabel", background=bg, foreground=disabled_fg)
+        style.configure("TCheckbutton", background=bg, foreground=fg)
+        style.map("TCheckbutton", background=[("active", bg)])
         style.configure(
             "TButton",
             background=btn_bg,
@@ -829,8 +1390,12 @@ class CompanionAppUI:
         self.path_label = ttk.Label(folder_bar, textvariable=self.path_var, anchor="w")
         self.path_label.pack(side="left", fill="x", expand=True)
 
+        self.hint_var = tk.StringVar(value="")
+        self.hint_label = ttk.Label(self.root, textvariable=self.hint_var, style="Hint.TLabel", anchor="w")
+        self.hint_label.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
+
         list_frame = ttk.LabelFrame(self.root, text="Songs Played", padding=(8, 6, 8, 8))
-        list_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        list_frame.pack(fill="both", expand=True, padx=10, pady=(0, 4))
 
         scrollbar = ttk.Scrollbar(list_frame, orient="vertical")
         self.songs_listbox = tk.Listbox(
@@ -964,6 +1529,8 @@ class CompanionAppUI:
             entry = f"[{stamp}]  {title} — {artist}"
             self.songs_listbox.insert(tk.END, entry)
             self.songs_listbox.see(tk.END)
+            if self.tray is not None:
+                self.tray.set_tooltip(f"SpotifyBridge: {title} — {artist}")
             if self.running:
                 self.status_var.set("Status: Running")
 
@@ -973,6 +1540,21 @@ class CompanionAppUI:
         self.root.after(0, lambda: self.status_var.set(text))
 
     def on_close(self):
+        """Quit for real (tray Quit, or the X button when set to quit)."""
+        if self._closing:
+            return
+        self._closing = True
+        if self._close_dialog is not None:
+            try:
+                self._close_dialog.destroy()
+            except Exception:
+                pass
+            self._close_dialog = None
+        if self.tray is not None:
+            try:
+                self.tray.stop()
+            except Exception:
+                log_msg("Removing the tray icon failed:\n" + traceback.format_exc())
         self.stop_event.set()
         if hasattr(self, "toggle_tooltip"):
             self.toggle_tooltip._hide()
@@ -1247,7 +1829,8 @@ def main():
     if not acquire_single_instance():
         messagebox.showinfo(
             "SpotifyBridge Companion",
-            "SpotifyBridge Companion is already running.",
+            "SpotifyBridge Companion is already running.\n\n"
+            "If you can't see its window, look for its icon in the system tray.",
             parent=root,
         )
         root.destroy()
@@ -1260,8 +1843,8 @@ def main():
         return
 
     slots_dir = get_slots_dir(addon_dir)
-    root.deiconify()
-    CompanionAppUI(root, slots_dir)
+    start_hidden = TRAY_ARG in sys.argv[1:]
+    CompanionAppUI(root, slots_dir, start_hidden=start_hidden)   # shows the window unless start_hidden
     root.mainloop()
 
 
