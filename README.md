@@ -121,6 +121,7 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 |---|---|
 | `/sp` | Show or hide the window |
 | `/sp help` | List commands |
+| `/sp welcome` | Show the first-run tips window again |
 | `/sp lock` | Lock or unlock window dragging |
 | `/sp combat` | Cycle combat mode (fade / hide / off) |
 | `/sp minimap` | Show or hide the minimap button |

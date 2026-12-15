@@ -24,13 +24,14 @@ To check your download, run this in PowerShell in the folder you saved it to. It
 ## What's in 1.0.0
 
 **Addon**
+- Welcome window on first login with setup steps and tips (`/sp welcome` shows it again)
 - Song window showing the current track title and artist
 - Prev / Play / Next buttons, a minimap button and an opacity slider
 - Keybinds for Next Track, Previous Track, Play / Pause and Toggle Window (Esc → Options → Keybindings → SpotifyBridge)
 - Fades or hides in combat (`/sp combat`)
 - Refreshes after button presses, after combat, after loading screens, on chat activity and on an optional timer (`/sp auto <seconds>`, default 10)
 - Warns at 90%, 98% and 100% of the 4,000-slot image pool so you know when to `/reload`
-- Slash commands: `/sp`, `/sp help`, `/sp lock`, `/sp minimap`, `/sp status`, `/sp version`, `/sp sync`, `/sp reset`
+- Slash commands: `/sp`, `/sp help`, `/sp welcome`, `/sp lock`, `/sp minimap`, `/sp status`, `/sp version`, `/sp sync`, `/sp reset`
 
 **Companion app**
 - Reads the current song through the Windows media-session interface; no Spotify login or API key needed
