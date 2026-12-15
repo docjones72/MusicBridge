@@ -1,0 +1,13 @@
+# Build output
+build/
+dist/
+*.spec
+version_info.txt
+.build-venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated slot textures (the companion app recreates these)
+SpotifyBridge/Slots/*.tga
