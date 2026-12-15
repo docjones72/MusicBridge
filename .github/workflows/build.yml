@@ -1,0 +1,62 @@
+# Builds SpotifyBridgeCompanion.exe on GitHub's Windows machines, straight from
+# this repository, so every download can be traced back to the source code.
+# Runs when you start it by hand (Actions tab -> Build companion -> Run workflow)
+# or when you push a version tag such as v1.0.1. It only uploads build files to
+# the run's page; it does not create a release or publish anything.
+name: Build companion
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Check the tag matches APP_VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $m = Select-String -Path SpotifyBridgeCompanion.py -Pattern '^APP_VERSION\s*=\s*"([0-9.]+)"'
+          $app = $m.Matches[0].Groups[1].Value
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          if ($app -ne $tag) { throw "Tag v$tag does not match APP_VERSION $app" }
+
+      - name: Build one-file exe
+        run: python build_exe.py
+
+      - name: Build folder version
+        run: python build_exe.py --onedir
+
+      - name: Zip folder version and write checksums
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/onedir/SpotifyBridgeCompanion -DestinationPath dist/SpotifyBridgeCompanion-folder.zip
+          $files = 'dist/SpotifyBridgeCompanion.exe', 'dist/SpotifyBridgeCompanion-folder.zip'
+          $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash, (Split-Path $f -Leaf) }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $lines | ForEach-Object { "SHA-256: $_" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpotifyBridgeCompanion-${{ github.ref_name }}
+          path: |
+            dist/SpotifyBridgeCompanion.exe
+            dist/SpotifyBridgeCompanion-folder.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

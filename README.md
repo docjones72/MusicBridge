@@ -144,6 +144,21 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 
 ---
 
+## Building From Source
+
+The companion app is plain Python, so you can run or build it yourself on Windows:
+
+```powershell
+python -m pip install -r requirements.txt
+python SpotifyBridgeCompanion.py          # run it directly
+python build_exe.py                       # build dist\SpotifyBridgeCompanion.exe
+python build_exe.py --onedir              # or a folder build in dist\onedir\
+```
+
+Official builds are made by GitHub Actions from this repository (see `.github/workflows/build.yml`), so each download can be traced back to the source code here.
+
+---
+
 ## Support the Project
 
 SpotifyBridge is free and will stay free for everyone. If it has made your sessions better and you would like to say thanks, a tip is appreciated but never expected. Tips do not unlock anything.

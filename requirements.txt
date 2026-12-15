@@ -1,0 +1,6 @@
+# Packages for running and building SpotifyBridgeCompanion (Python 3.12, Windows).
+# Pinned to the versions the 1.0.0 release was built and tested with.
+pillow==13.0.0
+winsdk==1.0.0b10
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

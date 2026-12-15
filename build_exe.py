@@ -1,11 +1,12 @@
 """Build SpotifyBridgeCompanion.exe (run this on Windows).
 
 Usage, from the folder that holds this file and SpotifyBridgeCompanion.py:
-    python build_exe.py
+    python build_exe.py            one file:  dist\\SpotifyBridgeCompanion.exe
+    python build_exe.py --onedir   a folder:  dist\\onedir\\SpotifyBridgeCompanion\\
 
 It needs the same Python you use to run the app, with its packages installed
-(pillow, winsdk). PyInstaller is installed for you if it is missing.
-The finished file is written to dist\\SpotifyBridgeCompanion.exe
+(pip install -r requirements.txt). PyInstaller is installed for you if it is missing.
+The folder build starts faster and lets every file be code-signed on its own.
 """
 import os
 import re
@@ -75,10 +76,13 @@ def main():
     except ImportError:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "pyinstaller"])
 
+    onedir = "--onedir" in sys.argv[1:]
+    layout = ["--onedir", "--distpath", os.path.join("dist", "onedir")] if onedir else ["--onefile"]
+
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
-        "--onefile", "--noconsole",
+        *layout, "--noconsole",
         "--name", NAME,
         "--icon", ICON,
         "--version-file", version_file,
@@ -87,7 +91,10 @@ def main():
         SCRIPT,
     ]
     subprocess.check_call(cmd)
-    print("\nDone: " + os.path.join(HERE, "dist", NAME + ".exe"))
+    if onedir:
+        print("\nDone: " + os.path.join(HERE, "dist", "onedir", NAME, NAME + ".exe"))
+    else:
+        print("\nDone: " + os.path.join(HERE, "dist", NAME + ".exe"))
 
 
 if __name__ == "__main__":
