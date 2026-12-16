@@ -131,7 +131,7 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 | `/sp status` | Show the addon version, current slot, pool usage, and timer |
 | `/sp version` | Show the addon version |
 | `/sp sync` | Load the next slot now |
-| `/sp reset` | Reset window size, opacity, and minimap button |
+| `/sp reset` | Reset opacity and the minimap button |
 
 ---
 

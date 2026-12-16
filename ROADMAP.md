@@ -39,6 +39,7 @@ The companion already reads songs through Windows' own media controls, so other 
 - Choose the font, text size and colors.
 - Show or hide the Prev / Play / Next buttons, or use a compact one-line layout.
 - Change the border and background.
+- Resize the window.
 
 ## Ideas for later
 
