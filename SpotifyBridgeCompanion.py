@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import winreg
@@ -33,6 +35,16 @@ if sys.stderr is None:
 # The addon decides on its own when to load the next slot.
 
 APP_VERSION = "1.0.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+
+# Update check: asks GitHub once at start and then once a day whether a newer
+# release exists. Nothing about the user or the game is sent. Turn it off from
+# the tray menu ("Check for updates").
+RELEASES_API_URL = "https://api.github.com/repos/docjones72/SpotifyBridge/releases/latest"
+RELEASES_PAGE_URL = "https://github.com/docjones72/SpotifyBridge/releases/latest"
+UPDATE_CHECK_INTERVAL = 24 * 60 * 60
+UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
+# Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
+UPDATE_COMPARE_VERSION = os.environ.get("SPOTIFYBRIDGE_PRETEND_VERSION") or APP_VERSION
 MAX_SLOTS = 4000
 TGA_W = 320
 TGA_H = 74
@@ -366,6 +378,38 @@ def _run_refresh_hotkey_listener(app_ui, stop_event):
                 time.sleep(0.05)
     finally:
         user32.UnregisterHotKey(None, HOTKEY_ID_REFRESH)
+
+
+def parse_version(text):
+    """'v1.2.0' -> (1, 2, 0); None if it isn't a plain version number."""
+    text = (text or "").strip().lstrip("vV")
+    parts = text.split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def fetch_latest_version():
+    """Newest published release on GitHub, as a version string, or None."""
+    request = urllib.request.Request(
+        RELEASES_API_URL,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"SpotifyBridgeCompanion/{APP_VERSION}",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        data = json.load(response)
+    tag = data.get("tag_name") if isinstance(data, dict) else None
+    return tag.strip().lstrip("vV") if parse_version(tag) else None
+
+
+def is_newer_version(latest, current=None):
+    a, b = parse_version(latest), parse_version(current or UPDATE_COMPARE_VERSION)
+    if not a or not b:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
 
 
 def load_config():
@@ -983,6 +1027,15 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
     draw.text((12, 12), _fit_text(draw, title, font_title, max_w), fill=(29, 185, 84, 255), font=font_title)
     draw.text((12, 40), _fit_text(draw, artist, font_artist, max_w), fill=(230, 230, 230, 255), font=font_artist)
 
+    notice = UPDATE_AVAILABLE
+    if notice:
+        try:
+            font_notice = ImageFont.truetype("arial.ttf", 12)
+        except IOError:
+            font_notice = ImageFont.load_default()
+        text = f"Companion update available: v{notice}"
+        draw.text((12, 59), _fit_text(draw, text, font_notice, max_w), fill=(255, 209, 0, 255), font=font_notice)
+
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
 
 
@@ -1125,6 +1178,8 @@ class CompanionAppUI:
     TRAY_CLOSE_HIDES = 1004
     TRAY_AUTOSTART = 1005
     TRAY_QUIT = 1006
+    TRAY_UPDATE_CHECK = 1007
+    TRAY_UPDATE_DOWNLOAD = 1008
     TRAY_SOURCE_BASE = 1100  # + index into MUSIC_SOURCES
 
     def __init__(self, root, slots_dir, start_hidden=False):
@@ -1134,6 +1189,8 @@ class CompanionAppUI:
         saved_source = self.config.get("music_source")
         self.music_source = saved_source if saved_source in MUSIC_SOURCES else DEFAULT_MUSIC_SOURCE
         self._source_session_seen = False
+        self.update_version = None
+        self._update_thread = None
         self.tray = None
         self._closing = False
         self._close_dialog = None
@@ -1189,6 +1246,83 @@ class CompanionAppUI:
         if self._source_question_pending and not (start_hidden and self.tray is not None):
             self.root.after(400, self._ask_music_source)
 
+        self._start_update_checks()
+
+    # ----- update check -----
+
+    def _update_checks_enabled(self):
+        return self.config.get("update_check", True)
+
+    def _start_update_checks(self):
+        if not self._update_checks_enabled():
+            return
+        if self._update_thread and self._update_thread.is_alive():
+            return
+        self._update_thread = threading.Thread(target=self._update_check_loop, daemon=True)
+        self._update_thread.start()
+
+    def _update_check_loop(self):
+        time.sleep(5)  # let the app finish starting first
+        while self.running and self._update_checks_enabled():
+            try:
+                latest = fetch_latest_version()
+                if latest and is_newer_version(latest):
+                    log_msg(f"Update available: v{latest} (running v{APP_VERSION})")
+                    self.root.after(0, lambda v=latest: self._on_update_found(v))
+                else:
+                    log_msg(f"Update check: up to date (latest release v{latest})")
+            except Exception as e:
+                log_msg(f"Update check failed: {e}")
+            waited = 0
+            while waited < UPDATE_CHECK_INTERVAL and self.running and self._update_checks_enabled():
+                time.sleep(5)
+                waited += 5
+
+    def _on_update_found(self, version):
+        global UPDATE_AVAILABLE
+        if not self.running or not self._update_checks_enabled():
+            return
+        self.update_version = version
+        UPDATE_AVAILABLE = version
+        self._show_update_label()
+        if self.tray is not None and self.config.get("update_notified") != version:
+            self.tray.notify(
+                f"SpotifyBridge Companion v{version} is available",
+                "Right-click the tray icon and choose Download update.",
+            )
+            self.config = update_config(update_notified=version)
+
+    def _show_update_label(self):
+        label = getattr(self, "version_label", None)
+        if label is None:
+            return
+        if self.update_version:
+            label.configure(text=f"Update available: v{self.update_version}", cursor="hand2", style="Link.TLabel")
+            label.bind("<Button-1>", lambda e: self.open_download_page())
+            tip = getattr(self, "version_tooltip", None)
+            if tip is None:
+                self.version_tooltip = HoverTooltip(label, "Click to open the download page on GitHub.")
+        else:
+            label.configure(text=f"v{APP_VERSION}", cursor="", style="TLabel")
+            label.unbind("<Button-1>")
+
+    def open_download_page(self):
+        try:
+            webbrowser.open(RELEASES_PAGE_URL)
+        except Exception:
+            log_msg("Could not open the download page:\n" + traceback.format_exc())
+
+    def _toggle_update_checks(self):
+        global UPDATE_AVAILABLE
+        enabled = not self._update_checks_enabled()
+        self.config = update_config(update_check=enabled)
+        if enabled:
+            self._start_update_checks()
+        else:
+            self.update_version = None
+            UPDATE_AVAILABLE = None
+            self._show_update_label()
+
     # ----- tray, close and startup behaviour -----
 
     def _start_tray(self):
@@ -1216,11 +1350,14 @@ class CompanionAppUI:
         items.append(None)
         for index, (key, info) in enumerate(MUSIC_SOURCES.items()):
             items.append((self.TRAY_SOURCE_BASE + index, f"Music: {info['name']}", key == source))
+        if self.update_version:
+            items.insert(1, (self.TRAY_UPDATE_DOWNLOAD, f"Download update (v{self.update_version})", False))
         items += [
             None,
             (self.TRAY_CLOSE_QUITS, "When I click X: Quit", close_action == "quit"),
             (self.TRAY_CLOSE_HIDES, "When I click X: Minimize to tray", close_action == "tray"),
             (self.TRAY_AUTOSTART, "Start with Windows", is_autostart_enabled()),
+            (self.TRAY_UPDATE_CHECK, "Check for updates", self._update_checks_enabled()),
             None,
             (self.TRAY_QUIT, "Quit SpotifyBridge", False),
         ]
@@ -1233,6 +1370,8 @@ class CompanionAppUI:
             self.TRAY_CLOSE_QUITS: lambda: self._set_close_action("quit"),
             self.TRAY_CLOSE_HIDES: lambda: self._set_close_action("tray"),
             self.TRAY_AUTOSTART: self._toggle_autostart,
+            self.TRAY_UPDATE_CHECK: self._toggle_update_checks,
+            self.TRAY_UPDATE_DOWNLOAD: self.open_download_page,
             self.TRAY_QUIT: self.on_close,
         }
         keys = list(MUSIC_SOURCES)
@@ -1505,6 +1644,7 @@ class CompanionAppUI:
         style.configure("TLabelframe", background=bg, foreground=fg, bordercolor=border)
         style.configure("TLabelframe.Label", background=bg, foreground=muted)
         style.configure("Hint.TLabel", background=bg, foreground=disabled_fg)
+        style.configure("Link.TLabel", background=bg, foreground="#1db954", font=("Segoe UI", 9, "underline"))
         style.configure("TCheckbutton", background=bg, foreground=fg)
         style.map("TCheckbutton", background=[("active", bg)])
         style.configure("TRadiobutton", background=bg, foreground=fg)
