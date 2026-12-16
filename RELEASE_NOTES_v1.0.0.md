@@ -7,7 +7,7 @@ First public release of SpotifyBridge: see the Spotify song you're playing insid
 | What | Where |
 |---|---|
 | Companion app for Windows | `SpotifyBridgeCompanion.exe`, attached below |
-| WoW Forever addon | CurseForge: search **SpotifyBridge** in the CurseForge app |
+| WoW Forever addon | CurseForge: [curseforge.com/wow/addons/spotifybridge](https://www.curseforge.com/wow/addons/spotifybridge), or search **SpotifyBridge** in the CurseForge app |
 
 **SHA-256 of `SpotifyBridgeCompanion.exe`:**
 

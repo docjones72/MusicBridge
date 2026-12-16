@@ -72,11 +72,11 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ### 1. Install the Addon via CurseForge
 1. Open the **CurseForge** app and select your **World of Warcraft: Forever** profile/game directory.
-2. Search for **SpotifyBridge** and click **Install**.
+2. Search for **SpotifyBridge** and click **Install**, or open the [SpotifyBridge CurseForge page](https://www.curseforge.com/wow/addons/spotifybridge).
 3. Launch **World of Warcraft: Forever** and confirm **SpotifyBridge** is enabled on the **AddOns** screen (or type `/reload` in chat).
 
 ### 2. Install & Run `SpotifyBridgeCompanion.exe`
-1. Download `SpotifyBridgeCompanion.exe` from the project's GitHub Releases page and place it in a dedicated folder on your PC (for example, `C:\SpotifyBridgeCompanion\SpotifyBridgeCompanion.exe`). Avoid running it out of a temporary browser download folder.
+1. Download `SpotifyBridgeCompanion.exe` from the [latest GitHub release](https://github.com/docjones72/SpotifyBridge/releases/latest) and place it in a dedicated folder on your PC (for example, `C:\SpotifyBridgeCompanion\SpotifyBridgeCompanion.exe`). Avoid running it out of a temporary browser download folder.
 2. If Windows Defender SmartScreen appears on first launch, select **More info -> Run anyway**.
 3. Start the companion **before** WoW if you can. On launch, with WoW closed, it resets all slot images to blanks. If WoW is already open, it leaves the existing files alone.
 4. Open **Spotify** on your PC and start playing a track. The companion detects your playback and fills the next slots in:
