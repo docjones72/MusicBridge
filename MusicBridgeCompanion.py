@@ -50,6 +50,10 @@ TGA_W = 320
 TGA_H = 74
 SLOTS_SUBFOLDER = "Slots"
 STATUS_FILE = "status.tga"
+# Song text is drawn in white and coloured by the addon. This 4x2 marker tells
+# the addon the companion draws white text (older companions drew green titles).
+INK = (255, 255, 255, 255)
+INK_FILE = "ink.tga"
 
 # Compact view image (slot_<n>c.tga), read by the addon's small square view.
 # Four 16 px rows: title fixed, title scrolling, artist fixed, artist scrolling.
@@ -879,6 +883,9 @@ def set_companion_status(slots_dir, active):
         try:
             img = Image.new("RGBA", (8, 8), (29, 185, 84, 255))
             img.save(status_path, format="TGA")
+            ink_path = os.path.join(slots_dir, INK_FILE)
+            if not os.path.exists(ink_path):
+                Image.new("RGBA", (4, 2), INK).save(ink_path, format="TGA")
         except OSError:
             pass
     else:
@@ -1053,8 +1060,8 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
         font_artist = ImageFont.load_default()
 
     max_w = TGA_W - 24
-    draw.text((12, 12), _fit_text(draw, title, font_title, max_w), fill=(29, 185, 84, 255), font=font_title)
-    draw.text((12, 40), _fit_text(draw, artist, font_artist, max_w), fill=(230, 230, 230, 255), font=font_artist)
+    draw.text((12, 12), _fit_text(draw, title, font_title, max_w), fill=INK, font=font_title)
+    draw.text((12, 40), _fit_text(draw, artist, font_artist, max_w), fill=INK, font=font_artist)
 
     if UPDATE_AVAILABLE:
         try:
@@ -1095,8 +1102,8 @@ def render_compact_tga(slots_dir, slot, title, artist):
     except IOError:
         font_title = ImageFont.load_default()
         font_artist = ImageFont.load_default()
-    _draw_compact_row(draw, 0, 1, title, font_title, (29, 185, 84, 255))
-    _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
+    _draw_compact_row(draw, 0, 1, title, font_title, INK)
+    _draw_compact_row(draw, 2, 3, artist, font_artist, INK)
     img.save(compact_slot_path(slots_dir, slot), format="TGA")
 
 
