@@ -43,6 +43,8 @@ RELEASES_API_URL = "https://api.github.com/repos/docjones72/SpotifyBridge/releas
 RELEASES_PAGE_URL = "https://github.com/docjones72/SpotifyBridge/releases/latest"
 UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
+VOLUME_NOTICE = None     # e.g. "Volume 40%", shown in game for a few seconds after a change
+VOLUME_NOTICE_SECONDS = 3.5
 # Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
 UPDATE_COMPARE_VERSION = os.environ.get("SPOTIFYBRIDGE_PRETEND_VERSION") or APP_VERSION
 MAX_SLOTS = 4000
@@ -1046,14 +1048,16 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
     draw.text((12, 12), _fit_text(draw, title, font_title, max_w), fill=(29, 185, 84, 255), font=font_title)
     draw.text((12, 40), _fit_text(draw, artist, font_artist, max_w), fill=(230, 230, 230, 255), font=font_artist)
 
-    notice = UPDATE_AVAILABLE
-    if notice:
+    if VOLUME_NOTICE or UPDATE_AVAILABLE:
         try:
             font_notice = ImageFont.truetype("arial.ttf", 12)
         except IOError:
             font_notice = ImageFont.load_default()
-        text = f"Companion update available: v{notice}"
-        draw.text((12, 59), _fit_text(draw, text, font_notice, max_w), fill=(255, 209, 0, 255), font=font_notice)
+        if VOLUME_NOTICE:
+            text, color = VOLUME_NOTICE, (200, 200, 200, 255)
+        else:
+            text, color = f"Companion update available: v{UPDATE_AVAILABLE}", (255, 209, 0, 255)
+        draw.text((12, 59), _fit_text(draw, text, font_notice, max_w), fill=color, font=font_notice)
 
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
     render_compact_tga(slots_dir, slot, title, artist)
@@ -1087,7 +1091,10 @@ def render_compact_tga(slots_dir, slot, title, artist):
         font_title = ImageFont.load_default()
         font_artist = ImageFont.load_default()
     _draw_compact_row(draw, 0, 1, title, font_title, (29, 185, 84, 255))
-    _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
+    if VOLUME_NOTICE:
+        _draw_compact_row(draw, 2, 3, VOLUME_NOTICE, font_artist, (255, 209, 0, 255))
+    else:
+        _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
     img.save(compact_slot_path(slots_dir, slot), format="TGA")
 
 
@@ -1185,7 +1192,18 @@ async def control_player(action, source):
 # Changes only the music app's own volume (its slider in the Windows volume
 # mixer) through the Core Audio session API, called with plain ctypes COM.
 # WoW's volume and the system volume are never touched.
-VOLUME_STEP = 0.10
+# Steps follow loudness, not a straight line: ears hear the bottom of the range
+# as nearly silent, so the low end gets smaller steps. The lowest step is 4%,
+# never 0: volume down shouldn't mute (Play / Pause does that).
+VOLUME_LEVELS = (0.04, 0.07, 0.10, 0.14, 0.19, 0.25, 0.32, 0.40, 0.50, 0.62, 0.75, 0.87, 1.0)
+
+
+def next_volume_level(current, direction):
+    if direction > 0:
+        return next((v for v in VOLUME_LEVELS if v > current + 0.005), VOLUME_LEVELS[-1])
+    if direction < 0:
+        return next((v for v in reversed(VOLUME_LEVELS) if v < current - 0.005), VOLUME_LEVELS[0])
+    return current
 
 
 class _GUID(ctypes.Structure):
@@ -1279,7 +1297,7 @@ def change_app_volume(source, direction):
                 _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(volume))
                 level = ctypes.c_float()
                 _com_call(volume, 4, ctypes.HRESULT, ctypes.byref(level))  # GetMasterVolume
-                target = min(1.0, max(0.0, round(level.value + direction * VOLUME_STEP, 2)))
+                target = next_volume_level(level.value, direction)
                 _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(target), ctypes.c_void_p(None))  # SetMasterVolume
                 new_level = target
             finally:
@@ -2191,6 +2209,7 @@ class CompanionAppUI:
             loop.close()
 
     async def _async_loop(self):
+        global VOLUME_NOTICE
         active_slots_dir = self.slots_dir
         # Clear all slot textures on load (only while WoW is closed).
         reset_pool_if_safe(active_slots_dir)
@@ -2203,6 +2222,7 @@ class CompanionAppUI:
         committed_data = None      # track that has settled and should be staged
         committed_version = 0      # bumps every time committed_data changes
         staged = {}                # slot -> committed_version it was rendered for
+        volume_notice_until = 0.0
         last_seen_slot = None      # last slot read back from the addon's signal pixel
         last_poll = 0.0
         last_change_time = 0.0
@@ -2305,6 +2325,10 @@ class CompanionAppUI:
                                     else:
                                         log_msg(f"{name} volume set to {round(level * 100)}%.")
                                         self.set_status_text(f"Status: {name} volume {round(level * 100)}%")
+                                        # Show it in game: redraw the upcoming slots with the level.
+                                        VOLUME_NOTICE = f"Volume {round(level * 100)}%"
+                                        volume_notice_until = time.monotonic() + VOLUME_NOTICE_SECONDS
+                                        committed_version += 1
                                 except Exception:
                                     log_msg("Volume change failed:\n" + traceback.format_exc())
                                 await asyncio.sleep(0.35)
@@ -2374,6 +2398,11 @@ class CompanionAppUI:
                             log_msg(
                                 f"Now Playing: {title} - {artist} (Art: {cover_bytes is not None})"
                             )
+
+                        # Volume line expired: redraw the upcoming slots without it.
+                        if VOLUME_NOTICE and time.monotonic() >= volume_notice_until:
+                            VOLUME_NOTICE = None
+                            committed_version += 1
 
                         # ---- Keep the slots the addon will load next filled with the current song
                         slot_now = decode_slot(rgb)
