@@ -43,9 +43,6 @@ RELEASES_API_URL = "https://api.github.com/repos/docjones72/SpotifyBridge/releas
 RELEASES_PAGE_URL = "https://github.com/docjones72/SpotifyBridge/releases/latest"
 UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
-CURRENT_VOLUME = None    # music app's volume in %, shown next to the addon's - / + buttons
-VOLUME_READ_SECONDS = 3.0
-VOLUME_IMG_W, VOLUME_IMG_H = 64, 16  # small per-slot image holding just the %
 # Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
 UPDATE_COMPARE_VERSION = os.environ.get("SPOTIFYBRIDGE_PRETEND_VERSION") or APP_VERSION
 MAX_SLOTS = 4000
@@ -891,15 +888,10 @@ def compact_slot_path(slots_dir, slot):
     return os.path.join(slots_dir, f"slot_{slot}c.tga")
 
 
-def volume_slot_path(slots_dir, slot):
-    return os.path.join(slots_dir, f"slot_{slot}v.tga")
-
-
 def blank_slot_files(slots_dir, slot):
-    """Blank all images of a slot (full view, compact view and volume)."""
+    """Blank both images of a slot (full view and compact view)."""
     write_blank_slot(os.path.join(slots_dir, f"slot_{slot}.tga"))
     write_blank_slot(compact_slot_path(slots_dir, slot))
-    write_blank_slot(volume_slot_path(slots_dir, slot))
 
 
 def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
@@ -908,8 +900,7 @@ def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
     log_fn(f"{action} {MAX_SLOTS} texture slots in {slots_dir}...")
     reset_count = 0
     for i in range(1, MAX_SLOTS + 1):
-        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i),
-                     volume_slot_path(slots_dir, i)):
+        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
             if force_reset or not os.path.exists(path):
                 try:
                     write_blank_slot(path)
@@ -917,7 +908,7 @@ def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
                 except OSError as e:
                     log_fn(f"Could not write {path}: {e}")
     if force_reset:
-        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 3} slot textures in {slots_dir}.")
+        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
 
 
 def reset_pool_if_safe(slots_dir):
@@ -1065,7 +1056,6 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
 
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
     render_compact_tga(slots_dir, slot, title, artist)
-    render_volume_tga(slots_dir, slot)
 
 
 def _draw_compact_row(draw, row_fixed, row_scroll, text, font, color):
@@ -1099,19 +1089,6 @@ def render_compact_tga(slots_dir, slot, title, artist):
     _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
     img.save(compact_slot_path(slots_dir, slot), format="TGA")
 
-
-def render_volume_tga(slots_dir, slot):
-    img = Image.new("RGBA", (VOLUME_IMG_W, VOLUME_IMG_H), (0, 0, 0, 0))
-    if CURRENT_VOLUME is not None:
-        draw = ImageDraw.Draw(img)
-        try:
-            font = ImageFont.truetype("arial.ttf", 12)
-        except IOError:
-            font = ImageFont.load_default()
-        pct = f"{CURRENT_VOLUME}%"
-        w = draw.textlength(pct, font=font)
-        draw.text(((VOLUME_IMG_W - w) / 2, 1), pct, fill=(200, 200, 200, 255), font=font)
-    img.save(volume_slot_path(slots_dir, slot), format="TGA")
 
 
 async def read_thumbnail_bytes(thumbnail_ref):
@@ -2228,7 +2205,6 @@ class CompanionAppUI:
             loop.close()
 
     async def _async_loop(self):
-        global CURRENT_VOLUME
         active_slots_dir = self.slots_dir
         # Clear all slot textures on load (only while WoW is closed).
         reset_pool_if_safe(active_slots_dir)
@@ -2241,7 +2217,6 @@ class CompanionAppUI:
         committed_data = None      # track that has settled and should be staged
         committed_version = 0      # bumps every time committed_data changes
         staged = {}                # slot -> committed_version it was rendered for
-        last_volume_read = 0.0
         last_seen_slot = None      # last slot read back from the addon's signal pixel
         last_poll = 0.0
         last_change_time = 0.0
@@ -2344,10 +2319,6 @@ class CompanionAppUI:
                                     else:
                                         log_msg(f"{name} volume set to {round(level * 100)}%.")
                                         self.set_status_text(f"Status: {name} volume {round(level * 100)}%")
-                                        # Redraw the upcoming slots so the pop-up shows the new level.
-                                        CURRENT_VOLUME = round(level * 100)
-                                        last_volume_read = time.monotonic()
-                                        committed_version += 1
                                 except Exception:
                                     log_msg("Volume change failed:\n" + traceback.format_exc())
                                 await asyncio.sleep(0.35)
@@ -2418,18 +2389,6 @@ class CompanionAppUI:
                                 f"Now Playing: {title} - {artist} (Art: {cover_bytes is not None})"
                             )
 
-                        # Keep the pop-up's % current, also when it's changed outside the addon.
-                        if spotify_now_open and time.monotonic() - last_volume_read >= VOLUME_READ_SECONDS:
-                            last_volume_read = time.monotonic()
-                            try:
-                                level = await asyncio.get_running_loop().run_in_executor(
-                                    None, change_app_volume, source, 0)
-                            except Exception:
-                                level = None
-                            pct = None if level is None else round(level * 100)
-                            if pct != CURRENT_VOLUME:
-                                CURRENT_VOLUME = pct
-                                committed_version += 1
 
                         # ---- Keep the slots the addon will load next filled with the current song
                         slot_now = decode_slot(rgb)
