@@ -18,32 +18,31 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ## Screenshots
 
-**Spotify closed:** the companion app offers to start it, and the in-game window says so.
+**Your music app closed:** when the companion opens, it offers to start Spotify, Apple Music or YouTube Music, whichever you picked.
 
-![Companion app showing "Spotify not running" above the in-game "Not Playing" window](docs/images/1-spotify-closed.png)
+![Companion app showing "Spotify not running"](docs/images/1-music-not-running.png)
 
-**One click to start Spotify:**
-
-![Start Spotify prompt](docs/images/2-start-spotify-prompt.png)
+![Start Spotify question](docs/images/2-start-prompt.png)
 
 **Running:** the companion keeps a list of the songs it has sent to the game.
 
 ![Companion app running](docs/images/3-companion-running.png)
 
-**In game:** the current song, with Prev / Play / Next buttons and an opacity slider.
+**In game:** the current song, with volume, Prev / Play / Next, compact view and settings buttons.
 
-![In-game song window](docs/images/4-in-game-song-window.png)
+![In-game song window](docs/images/4-song-window.png)
 
-**Keybinds:** bind Next Track, Previous Track, Play / Pause and Toggle Window under **Esc → Options → Keybindings → MusicBridge**.
+**Compact view:** a smaller window; long titles scroll.
 
-![MusicBridge keybindings in the WoW Options menu](docs/images/6-keybindings.png)
+![Compact song window](docs/images/5-compact-view.png)
 
-<details>
-<summary>Companion console log</summary>
+**Settings:** opacity, compact view, lock, minimap button, combat behaviour and refresh timer. Open it with the cog or `/mb config`.
 
-![Companion console log](docs/images/5-companion-console.png)
+![MusicBridge settings window](docs/images/6-settings.png)
 
-</details>
+**Keybinds:** bind Next Track, Previous Track, Play / Pause, Toggle Window and music volume under **Esc → Options → Keybindings → MusicBridge**.
+
+![MusicBridge keybindings in the WoW Options menu](docs/images/7-keybindings.png)
 
 ---
 
