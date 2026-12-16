@@ -50,6 +50,15 @@ TGA_W = 320
 TGA_H = 74
 SLOTS_SUBFOLDER = "Slots"
 STATUS_FILE = "status.tga"
+
+# Compact view image (slot_<n>c.tga), read by the addon's small square view.
+# Four 16 px rows: title fixed, title scrolling, artist fixed, artist scrolling.
+# Text that fits goes in the fixed row; longer text goes in the scrolling row,
+# repeated so the pattern loops seamlessly across the 1024 px width. The addon
+# shows both rows of each pair, so it never needs to know which one is used.
+COMPACT_W, COMPACT_ROW_H = 1024, 16
+COMPACT_VIEW_PX = 150   # width the addon shows at once (1:1 in game)
+COMPACT_GAP_PX = 40     # space between repeats of scrolling text
 STATUS_INTERVAL_SECONDS = 2.0
 DEBOUNCE_SECONDS = 0.35
 POLL_INTERVAL_SECONDS = 0.5
@@ -875,21 +884,31 @@ def write_blank_slot(path):
     Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(path, format="TGA")
 
 
+def compact_slot_path(slots_dir, slot):
+    return os.path.join(slots_dir, f"slot_{slot}c.tga")
+
+
+def blank_slot_files(slots_dir, slot):
+    """Blank both images of a slot (full view and compact view)."""
+    write_blank_slot(os.path.join(slots_dir, f"slot_{slot}.tga"))
+    write_blank_slot(compact_slot_path(slots_dir, slot))
+
+
 def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
     log_fn = log_fn or log_msg
     action = "Resetting" if force_reset else "Checking"
     log_fn(f"{action} {MAX_SLOTS} texture slots in {slots_dir}...")
     reset_count = 0
     for i in range(1, MAX_SLOTS + 1):
-        path = os.path.join(slots_dir, f"slot_{i}.tga")
-        if force_reset or not os.path.exists(path):
-            try:
-                write_blank_slot(path)
-                reset_count += 1
-            except OSError as e:
-                log_fn(f"Could not write {path}: {e}")
+        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
+            if force_reset or not os.path.exists(path):
+                try:
+                    write_blank_slot(path)
+                    reset_count += 1
+                except OSError as e:
+                    log_fn(f"Could not write {path}: {e}")
     if force_reset:
-        log_fn(f"Cleared {reset_count}/{MAX_SLOTS} slot textures in {slots_dir}.")
+        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
 
 
 def reset_pool_if_safe(slots_dir):
@@ -1037,6 +1056,39 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
         draw.text((12, 59), _fit_text(draw, text, font_notice, max_w), fill=(255, 209, 0, 255), font=font_notice)
 
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
+    render_compact_tga(slots_dir, slot, title, artist)
+
+
+def _draw_compact_row(draw, row_fixed, row_scroll, text, font, color):
+    width = draw.textlength(text, font=font)
+    size = getattr(font, "size", 16)
+    def y_for(row):
+        return row * COMPACT_ROW_H + max(0, (COMPACT_ROW_H - size) // 2 - 1)
+    if width <= COMPACT_VIEW_PX - 4:
+        draw.text((2, y_for(row_fixed)), text, fill=color, font=font)
+        return
+    max_text = COMPACT_W - COMPACT_GAP_PX
+    if width > max_text:
+        text = _fit_text(draw, text, font, max_text)
+        width = draw.textlength(text, font=font)
+    repeats = max(1, int(COMPACT_W // (width + COMPACT_GAP_PX)))
+    period = COMPACT_W / repeats  # divides the width exactly, so the loop is seamless
+    for i in range(repeats):
+        draw.text((round(i * period), y_for(row_scroll)), text, fill=color, font=font)
+
+
+def render_compact_tga(slots_dir, slot, title, artist):
+    img = Image.new("RGBA", (COMPACT_W, COMPACT_ROW_H * 4), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    try:
+        font_title = ImageFont.truetype("arialbd.ttf", 13)
+        font_artist = ImageFont.truetype("arial.ttf", 12)
+    except IOError:
+        font_title = ImageFont.load_default()
+        font_artist = ImageFont.load_default()
+    _draw_compact_row(draw, 0, 1, title, font_title, (29, 185, 84, 255))
+    _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
+    img.save(compact_slot_path(slots_dir, slot), format="TGA")
 
 
 async def read_thumbnail_bytes(thumbnail_ref):
@@ -2212,7 +2264,7 @@ class CompanionAppUI:
                                 if (0 < ahead <= STAGE_AHEAD) or behind <= KEEP_BEHIND:
                                     continue
                                 try:
-                                    write_blank_slot(os.path.join(active_slots_dir, f"slot_{s_idx}.tga"))
+                                    blank_slot_files(active_slots_dir, s_idx)
                                 except OSError:
                                     pass
                                 del staged[s_idx]
