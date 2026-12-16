@@ -58,4 +58,4 @@ To check your download, run this in PowerShell in the folder you saved it to. It
 
 Join the [MusicBridge Discord](https://discord.gg/WDmQR4nfG9) and post in **#help**. Include your addon version (`/mb version`), the companion version (in its window title) and the last lines of `companion.log`.
 
-MusicBridge is free. Tips are welcome on [Ko-fi](https://ko-fi.com/spotifybridge) but never expected, and they don't unlock anything.
+MusicBridge is free. Tips are welcome on [Ko-fi](https://ko-fi.com/musicbridgewow) but never expected, and they don't unlock anything.
