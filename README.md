@@ -163,7 +163,7 @@ Official builds are made by GitHub Actions from this repository (see `.github/wo
 
 SpotifyBridge is free and will stay free for everyone. If it has made your sessions better and you would like to say thanks, a tip is appreciated but never expected. Tips do not unlock anything.
 
-[Buy DocJones72 a Coffee](https://ko-fi.com/spotifybridge)
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-72a4f2?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/spotifybridge)
 
 ## License
 
