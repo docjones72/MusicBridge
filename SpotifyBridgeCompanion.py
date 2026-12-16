@@ -1450,10 +1450,7 @@ class CompanionAppUI:
 
         choice = tk.StringVar(value=self.music_source)
         for key, info in MUSIC_SOURCES.items():
-            label = info["name"]
-            if key == "youtube_music":
-                label = "YouTube Music (installed app)"
-            ttk.Radiobutton(body, text=label, value=key, variable=choice).pack(anchor="w", pady=2)
+            ttk.Radiobutton(body, text=info["name"], value=key, variable=choice).pack(anchor="w", pady=2)
 
         def finish():
             picked = choice.get()
