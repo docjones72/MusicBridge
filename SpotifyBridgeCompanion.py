@@ -1163,6 +1163,12 @@ class CompanionAppUI:
         else:
             self.root.deiconify()
 
+        # First launch: ask which music player to follow (once the window is showing).
+        self._source_dialog = None
+        self._source_question_pending = "music_source" not in self.config
+        if self._source_question_pending and not (start_hidden and self.tray is not None):
+            self.root.after(400, self._ask_music_source)
+
     # ----- tray, close and startup behaviour -----
 
     def _start_tray(self):
@@ -1251,6 +1257,69 @@ class CompanionAppUI:
             self.root.focus_force()
         except tk.TclError:
             pass
+        if getattr(self, "_source_question_pending", False):
+            self.root.after(200, self._ask_music_source)
+
+    def _ask_music_source(self):
+        if self._closing or not self._source_question_pending:
+            return
+        if self._source_dialog is not None and self._source_dialog.winfo_exists():
+            self._source_dialog.lift()
+            return
+        dlg = tk.Toplevel(self.root)
+        self._source_dialog = dlg
+        dlg.withdraw()
+        dlg.title("SpotifyBridge")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.configure(bg=self.root.cget("bg"))
+        try:
+            dlg.iconbitmap(self.icon_path)
+        except Exception:
+            pass
+
+        body = ttk.Frame(dlg, padding=(18, 16, 18, 14))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Which music player do you use?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(
+            body,
+            text="SpotifyBridge will show its songs in WoW. You can change this any time "
+                 "under Music source, or from the tray icon.",
+            wraplength=360,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 10))
+
+        choice = tk.StringVar(value=self.music_source)
+        for key, info in MUSIC_SOURCES.items():
+            label = info["name"]
+            if key == "any":
+                label = "Any player (YouTube Music, browsers and others)"
+            ttk.Radiobutton(body, text=label, value=key, variable=choice).pack(anchor="w", pady=2)
+
+        def finish():
+            picked = choice.get()
+            self._source_question_pending = False
+            dlg.destroy()
+            self._source_dialog = None
+            self.set_music_source(picked)
+            self.config = update_config(music_source=picked)
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(12, 0))
+        ok_btn = ttk.Button(buttons, text="OK", width=10, command=finish)
+        ok_btn.pack(side="right")
+
+        dlg.protocol("WM_DELETE_WINDOW", finish)
+        dlg.bind("<Return>", lambda _e: finish())
+        dlg.bind("<Escape>", lambda _e: finish())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 3
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.deiconify()
+        apply_titlebar_theme(dlg, bool(self._is_dark_theme))
+        dlg.grab_set()
+        ok_btn.focus_set()
 
     def _tray_start_spotify(self):
         source = self.music_source
@@ -1417,6 +1486,8 @@ class CompanionAppUI:
         style.configure("Hint.TLabel", background=bg, foreground=disabled_fg)
         style.configure("TCheckbutton", background=bg, foreground=fg)
         style.map("TCheckbutton", background=[("active", bg)])
+        style.configure("TRadiobutton", background=bg, foreground=fg)
+        style.map("TRadiobutton", background=[("active", bg)])
         style.configure(
             "TButton",
             background=btn_bg,
