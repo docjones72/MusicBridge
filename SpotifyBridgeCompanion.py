@@ -86,7 +86,9 @@ SPOTIFY_PROCESS_NAMES = {
 
 # Players the companion can follow. Each one is found among Windows' media
 # sessions by its app id (session_ids), and is "running" when one of its
-# processes is open. "any" follows whatever Windows says is playing.
+# processes is open. YouTube Music has no process of its own: it plays in a
+# browser or an installed web app, so dedicated app ids are tried first, then
+# browsers.
 MUSIC_SOURCES = {
     "spotify": {
         "name": "Spotify",
@@ -100,11 +102,18 @@ MUSIC_SOURCES = {
         "processes": {"applemusic.exe", "itunes.exe"},
         "start_apps": ("Apple Music", "iTunes"),
     },
-    "any": {
-        "name": "Any player",
-        "session_ids": None,
+    "youtube_music": {
+        "name": "YouTube Music",
+        "session_ids": (
+            "cinhimbnkkaeohfgghhklpknlkffjgod",  # YouTube Music installed from Chrome or Edge
+            "youtube-music",                     # th-ch YouTube Music desktop app
+            "youtubemusic",
+            "ytmdesktop",
+            "chrome", "msedge", "brave", "firefox", "opera", "vivaldi",  # a browser tab
+        ),
         "processes": None,
-        "start_apps": (),
+        "start_apps": ("YouTube Music",),
+        "start_url": "https://music.youtube.com",
     },
 }
 DEFAULT_MUSIC_SOURCE = "spotify"
@@ -321,13 +330,17 @@ def launch_source(source):
     if not names:
         return False
     app_id = _find_start_app_id(names)
-    if not app_id:
-        return False
     try:
-        os.startfile("shell:AppsFolder\\" + app_id)
-        return True
+        if app_id:
+            os.startfile("shell:AppsFolder\\" + app_id)
+            return True
+        url = source_info(source).get("start_url")
+        if url:
+            os.startfile(url)
+            return True
     except OSError:
-        return False
+        pass
+    return False
 
 
 def _run_refresh_hotkey_listener(app_ui, stop_event):
@@ -906,7 +919,7 @@ def get_process_state(max_age=PROCESS_CACHE_SECONDS):
 
 
 def is_source_open(source, max_age=PROCESS_CACHE_SECONDS):
-    """True when the chosen player's process is open ("any" always counts as open)."""
+    """True when the chosen player's process is open (YouTube Music always counts as open)."""
     processes = source_info(source)["processes"]
     if not processes:
         return True
@@ -1004,15 +1017,23 @@ async def _source_sessions(source):
     ids = source_info(source)["session_ids"]
     if not ids:
         return candidates
-    return [
-        s for s in candidates
-        if any(i in (s.source_app_user_model_id or "").lower() for i in ids)
-    ]
+
+    def rank(s):
+        aumid = (s.source_app_user_model_id or "").lower()
+        for index, i in enumerate(ids):
+            if i in aumid:
+                return index
+        return None
+
+    matched = [(rank(s), n, s) for n, s in enumerate(candidates)]
+    matched = [m for m in matched if m[0] is not None]
+    matched.sort(key=lambda m: (m[0], m[1]))  # dedicated apps before browsers
+    return [m[2] for m in matched]
 
 
 def not_playing_text(source):
-    if source == "any":
-        return "Play some music to start"
+    if source == "youtube_music":
+        return "Play YouTube Music to start"
     return f"Open {source_info(source)['name']} to start"
 
 
@@ -1292,8 +1313,8 @@ class CompanionAppUI:
         choice = tk.StringVar(value=self.music_source)
         for key, info in MUSIC_SOURCES.items():
             label = info["name"]
-            if key == "any":
-                label = "Any player (YouTube Music, browsers and others)"
+            if key == "youtube_music":
+                label = "YouTube Music (in a browser or its app)"
             ttk.Radiobutton(body, text=label, value=key, variable=choice).pack(anchor="w", pady=2)
 
         def finish():
