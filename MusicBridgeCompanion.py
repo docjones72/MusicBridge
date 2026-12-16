@@ -1478,6 +1478,12 @@ class CompanionAppUI:
         if self._source_question_pending and not (start_hidden and self.tray is not None):
             self.root.after(400, self._ask_music_source)
 
+        # When the window opens and the chosen music app isn't running, offer to start it
+        # (after the first-launch question, if that shows). Not when starting hidden in the tray.
+        self._startup_start_prompt_pending = not (start_hidden and self.tray is not None)
+        if self._startup_start_prompt_pending and not self._source_question_pending:
+            self.root.after(900, self._startup_start_prompt)
+
         self._start_update_checks()
 
     # ----- update check -----
@@ -1691,6 +1697,8 @@ class CompanionAppUI:
             self._source_dialog = None
             self.set_music_source(picked)
             self.config = update_config(music_source=picked)
+            if getattr(self, "_startup_start_prompt_pending", False):
+                self.root.after(300, self._startup_start_prompt)
 
         buttons = ttk.Frame(body)
         buttons.pack(fill="x", pady=(12, 0))
@@ -1708,6 +1716,16 @@ class CompanionAppUI:
         apply_titlebar_theme(dlg, bool(self._is_dark_theme))
         dlg.grab_set()
         ok_btn.focus_set()
+
+    def _startup_start_prompt(self):
+        """Ask once, when the app opens, to start the chosen music app if it isn't running."""
+        if self._closing or not self._startup_start_prompt_pending:
+            return
+        self._startup_start_prompt_pending = False
+        source = self.music_source
+        if not self._can_start_source(source) or is_source_open(source, max_age=0):
+            return
+        self.prompt_start_spotify(ask=True)
 
     def _tray_start_spotify(self):
         source = self.music_source
