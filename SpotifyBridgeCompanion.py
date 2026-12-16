@@ -1953,6 +1953,14 @@ class CompanionAppUI:
 
         self.root.after(0, _update)
 
+    def _notify_addon_not_seen(self):
+        if self.tray is not None and not self._closing:
+            self.tray.notify(
+                "SpotifyBridge can't see the addon",
+                "Make sure SpotifyBridge is enabled on WoW's AddOns screen, then type /reload. "
+                "Keep WoW on your main monitor in windowed or borderless mode.",
+            )
+
     def set_status_text(self, text):
         self.root.after(0, lambda: self.status_var.set(text))
 
@@ -2223,7 +2231,8 @@ class CompanionAppUI:
                                 "SpotifyBridge is loaded, WoW is on the primary monitor in windowed or "
                                 "borderless mode, and nothing covers the top-left corner of the screen."
                             )
-                            self.set_status_text("Status: Can't read addon (see companion.log)")
+                            self.set_status_text("Status: Can't see the addon. Is SpotifyBridge enabled in game?")
+                            self.root.after(0, self._notify_addon_not_seen)
 
                     wow_now_open = is_wow_open()
                     if wow_now_open and not wow_was_open:
