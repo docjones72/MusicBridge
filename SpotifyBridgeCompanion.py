@@ -133,7 +133,7 @@ MUSIC_SOURCES = {
         ),
         # The web app runs inside chrome.exe / msedge.exe, so it counts as running
         # once Windows shows its media session; the desktop app also by process.
-        "processes": {"youtube music.exe"},
+        "processes": {"youtube music.exe", "youtube music desktop app.exe"},
         "start_apps": ("YouTube Music",),
         "missing_hint": (
             "Couldn't find the YouTube Music app.\n\n"
