@@ -1181,6 +1181,119 @@ async def control_player(action, source):
         return False
 
 
+# ----- Music app volume -----
+# Changes only the music app's own volume (its slider in the Windows volume
+# mixer) through the Core Audio session API, called with plain ctypes COM.
+# WoW's volume and the system volume are never touched.
+VOLUME_STEP = 0.10
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16),
+                ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
+
+    def __init__(self, text):
+        super().__init__()
+        h = text.strip("{}").replace("-", "")
+        self.Data1 = int(h[0:8], 16)
+        self.Data2 = int(h[8:12], 16)
+        self.Data3 = int(h[12:16], 16)
+        for i in range(8):
+            self.Data4[i] = int(h[16 + 2 * i:18 + 2 * i], 16)
+
+
+_CLSID_MMDeviceEnumerator = _GUID("BCDE0395-E52F-467C-8E3D-C4579291692E")
+_IID_IMMDeviceEnumerator = _GUID("A95664D2-9614-4F35-A746-DE8DB63617E6")
+_IID_IAudioSessionManager2 = _GUID("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")
+_IID_IAudioSessionControl2 = _GUID("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")
+_IID_ISimpleAudioVolume = _GUID("87CE5498-68D6-44E5-9215-6DA47EF883D8")
+
+
+def _com_call(obj, index, restype, *args):
+    """Call method number `index` of a COM interface pointer."""
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    # Plain ctypes values keep their type; byref() arguments go as pointers.
+    argtypes = [ctypes.c_void_p] + [type(a) if isinstance(a, ctypes._SimpleCData) else ctypes.c_void_p for a in args]
+    fn = ctypes.WINFUNCTYPE(restype, *argtypes)(vtbl[index])
+    return fn(obj, *args)
+
+
+def _com_release(obj):
+    if obj:
+        _com_call(obj, 2, ctypes.c_ulong)
+
+
+def _process_exe_name(pid):
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_uint32(len(buf))
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return os.path.basename(buf.value).lower()
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def change_app_volume(source, direction):
+    """Step the music app's volume up (+1) or down (-1). Returns the new level
+    (0.0-1.0), or None if the app has no audio session right now."""
+    names = {n.lower() for n in source_info(source)["processes"]}
+    ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already set up
+    enumerator = ctypes.c_void_p()
+    device = ctypes.c_void_p()
+    manager = ctypes.c_void_p()
+    sessions = ctypes.c_void_p()
+    new_level = None
+    try:
+        hr = ole32.CoCreateInstance(ctypes.byref(_CLSID_MMDeviceEnumerator), None, 0x17,
+                                    ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enumerator))
+        if hr != 0:
+            raise OSError(f"CoCreateInstance failed: {hr & 0xFFFFFFFF:#x}")
+        # GetDefaultAudioEndpoint(eRender, eMultimedia)
+        _com_call(enumerator, 4, ctypes.HRESULT, ctypes.c_int(0), ctypes.c_int(1), ctypes.byref(device))
+        # Activate(IID_IAudioSessionManager2, CLSCTX_ALL)
+        _com_call(device, 3, ctypes.HRESULT, ctypes.byref(_IID_IAudioSessionManager2),
+                  ctypes.c_uint32(0x17), ctypes.c_void_p(None), ctypes.byref(manager))
+        _com_call(manager, 5, ctypes.HRESULT, ctypes.byref(sessions))  # GetSessionEnumerator
+        count = ctypes.c_int()
+        _com_call(sessions, 3, ctypes.HRESULT, ctypes.byref(count))
+        for i in range(count.value):
+            control = ctypes.c_void_p()
+            control2 = ctypes.c_void_p()
+            volume = ctypes.c_void_p()
+            try:
+                _com_call(sessions, 4, ctypes.HRESULT, ctypes.c_int(i), ctypes.byref(control))
+                _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_IAudioSessionControl2), ctypes.byref(control2))
+                pid = ctypes.c_uint32()
+                try:
+                    _com_call(control2, 14, ctypes.HRESULT, ctypes.byref(pid))  # GetProcessId
+                except OSError:
+                    continue  # sessions shared by several processes
+                if not pid.value or _process_exe_name(pid.value) not in names:
+                    continue
+                _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(volume))
+                level = ctypes.c_float()
+                _com_call(volume, 4, ctypes.HRESULT, ctypes.byref(level))  # GetMasterVolume
+                target = min(1.0, max(0.0, round(level.value + direction * VOLUME_STEP, 2)))
+                _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(target), ctypes.c_void_p(None))  # SetMasterVolume
+                new_level = target
+            finally:
+                _com_release(volume)
+                _com_release(control2)
+                _com_release(control)
+    finally:
+        _com_release(sessions)
+        _com_release(manager)
+        _com_release(device)
+        _com_release(enumerator)
+    return new_level
+
+
 def read_signal_patch():
     try:
         patch = ImageGrab.grab(bbox=(0, 0, 2, 2))
@@ -2174,7 +2287,29 @@ class CompanionAppUI:
                                 action = "next"
                             elif avg_b > 180 and avg_r < 60 and avg_g < 60:
                                 action = "prev"
-                            if action:
+                            # Yellow / white: volume. The idle color always has
+                            # R + G = 255, so it can never look like these.
+                            elif avg_r > 180 and avg_g > 180 and avg_b < 60:
+                                action = "volume_up"
+                            elif avg_r > 180 and avg_g > 180 and avg_b > 180:
+                                action = "volume_down"
+                            if action in ("volume_up", "volume_down"):
+                                direction = 1 if action == "volume_up" else -1
+                                source = self.music_source
+                                try:
+                                    level = await asyncio.get_running_loop().run_in_executor(
+                                        None, change_app_volume, source, direction)
+                                    name = source_info(source)["name"]
+                                    if level is None:
+                                        log_msg(f"Volume: no {name} audio playing to change.")
+                                    else:
+                                        log_msg(f"{name} volume set to {round(level * 100)}%.")
+                                        self.set_status_text(f"Status: {name} volume {round(level * 100)}%")
+                                except Exception:
+                                    log_msg("Volume change failed:\n" + traceback.format_exc())
+                                await asyncio.sleep(0.35)
+                                rgb = None
+                            elif action:
                                 await control_player(action, self.music_source)
                                 await asyncio.sleep(0.35)
                                 rgb = None
