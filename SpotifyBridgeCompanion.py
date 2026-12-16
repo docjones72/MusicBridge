@@ -43,11 +43,9 @@ RELEASES_API_URL = "https://api.github.com/repos/docjones72/SpotifyBridge/releas
 RELEASES_PAGE_URL = "https://github.com/docjones72/SpotifyBridge/releases/latest"
 UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
-CURRENT_VOLUME = None    # music app's volume in %, drawn for the addon's volume pop-up
+CURRENT_VOLUME = None    # music app's volume in %, shown next to the addon's - / + buttons
 VOLUME_READ_SECONDS = 3.0
-# Where the % goes in the compact image: the right end of the top row, which
-# the song text never reaches (fixed text stays within the first 150 px).
-VOLUME_PCT_X, VOLUME_PCT_W = 968, 56
+VOLUME_IMG_W, VOLUME_IMG_H = 64, 16  # small per-slot image holding just the %
 # Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
 UPDATE_COMPARE_VERSION = os.environ.get("SPOTIFYBRIDGE_PRETEND_VERSION") or APP_VERSION
 MAX_SLOTS = 4000
@@ -893,10 +891,15 @@ def compact_slot_path(slots_dir, slot):
     return os.path.join(slots_dir, f"slot_{slot}c.tga")
 
 
+def volume_slot_path(slots_dir, slot):
+    return os.path.join(slots_dir, f"slot_{slot}v.tga")
+
+
 def blank_slot_files(slots_dir, slot):
-    """Blank both images of a slot (full view and compact view)."""
+    """Blank all images of a slot (full view, compact view and volume)."""
     write_blank_slot(os.path.join(slots_dir, f"slot_{slot}.tga"))
     write_blank_slot(compact_slot_path(slots_dir, slot))
+    write_blank_slot(volume_slot_path(slots_dir, slot))
 
 
 def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
@@ -905,7 +908,8 @@ def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
     log_fn(f"{action} {MAX_SLOTS} texture slots in {slots_dir}...")
     reset_count = 0
     for i in range(1, MAX_SLOTS + 1):
-        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
+        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i),
+                     volume_slot_path(slots_dir, i)):
             if force_reset or not os.path.exists(path):
                 try:
                     write_blank_slot(path)
@@ -913,7 +917,7 @@ def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
                 except OSError as e:
                     log_fn(f"Could not write {path}: {e}")
     if force_reset:
-        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
+        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 3} slot textures in {slots_dir}.")
 
 
 def reset_pool_if_safe(slots_dir):
@@ -1061,6 +1065,7 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
 
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
     render_compact_tga(slots_dir, slot, title, artist)
+    render_volume_tga(slots_dir, slot)
 
 
 def _draw_compact_row(draw, row_fixed, row_scroll, text, font, color):
@@ -1092,11 +1097,21 @@ def render_compact_tga(slots_dir, slot, title, artist):
         font_artist = ImageFont.load_default()
     _draw_compact_row(draw, 0, 1, title, font_title, (29, 185, 84, 255))
     _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
-    if CURRENT_VOLUME is not None:
-        pct = f"{CURRENT_VOLUME}%"
-        w = draw.textlength(pct, font=font_artist)
-        draw.text((VOLUME_PCT_X + (VOLUME_PCT_W - w) / 2, 1), pct, fill=(230, 230, 230, 255), font=font_artist)
     img.save(compact_slot_path(slots_dir, slot), format="TGA")
+
+
+def render_volume_tga(slots_dir, slot):
+    img = Image.new("RGBA", (VOLUME_IMG_W, VOLUME_IMG_H), (0, 0, 0, 0))
+    if CURRENT_VOLUME is not None:
+        draw = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.truetype("arial.ttf", 12)
+        except IOError:
+            font = ImageFont.load_default()
+        pct = f"{CURRENT_VOLUME}%"
+        w = draw.textlength(pct, font=font)
+        draw.text(((VOLUME_IMG_W - w) / 2, 1), pct, fill=(200, 200, 200, 255), font=font)
+    img.save(volume_slot_path(slots_dir, slot), format="TGA")
 
 
 async def read_thumbnail_bytes(thumbnail_ref):
