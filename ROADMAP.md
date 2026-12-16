@@ -1,12 +1,12 @@
 # SpotifyBridge Roadmap
 
-Plans change. Suggestions and bug reports are welcome in the [Discord](https://discord.gg/WDmQR4nfG9) (`#suggestions`, `#bug-reports`).
+Plans change, and these aren't in any fixed order. Suggestions and bug reports are welcome in the [Discord](https://discord.gg/WDmQR4nfG9) (`#suggestions`, `#bug-reports`).
 
 Everything here is free for everyone. Tips on Ko-fi are appreciated but never unlock anything, including skins.
 
 ---
 
-## 1.0.x: Bug fixes
+## Bug fixes
 
 - Fix bugs reported after launch.
 - Fix the addon description in the WoW AddOns list ("song type" should read "song title").
@@ -17,7 +17,7 @@ Known limitations, not bugs:
 - WoW must run on the primary monitor, windowed or borderless, with the top-left corner of the screen clear.
 - The song window needs a `/reload` after about 11 hours at the default refresh timer.
 
-## 1.1: More music sources
+## More music sources
 
 The companion already reads songs through Windows' own media controls, so other players can work the same way as Spotify.
 
@@ -27,13 +27,13 @@ The companion already reads songs through Windows' own media controls, so other 
 - Prev / Play / Next control whichever source is chosen.
 - In-game text that names the chosen player instead of always saying Spotify.
 
-## 1.2: In-game settings panel
+## In-game settings panel
 
 - A SpotifyBridge page under **Esc → Options → AddOns**, also opened with `/sp config`.
 - Every slash-command setting in one place: refresh timer, combat mode, lock window, minimap button, opacity.
 - A button to show the welcome tips again.
 
-## 1.3: Skins and window customization
+## Skins and window customization
 
 - Built-in skins, for example Default, Dark, Parchment and Minimal.
 - Choose the font, text size and colors.
