@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import winreg
@@ -32,12 +34,31 @@ if sys.stderr is None:
 #   * controls Spotify through Windows' media-session API.
 # The addon decides on its own when to load the next slot.
 
-APP_VERSION = "1.0.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+APP_VERSION = "1.1.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+
+# Update check: asks GitHub once at start and then once a day whether a newer
+# release exists. Nothing about the user or the game is sent. Turn it off from
+# the tray menu ("Check for updates").
+RELEASES_API_URL = "https://api.github.com/repos/docjones72/MusicBridge/releases/latest"
+RELEASES_PAGE_URL = "https://github.com/docjones72/MusicBridge/releases/latest"
+UPDATE_CHECK_INTERVAL = 24 * 60 * 60
+UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
+# Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
+UPDATE_COMPARE_VERSION = os.environ.get("SPOTIFYBRIDGE_PRETEND_VERSION") or APP_VERSION
 MAX_SLOTS = 4000
 TGA_W = 320
 TGA_H = 74
 SLOTS_SUBFOLDER = "Slots"
 STATUS_FILE = "status.tga"
+
+# Compact view image (slot_<n>c.tga), read by the addon's small square view.
+# Four 16 px rows: title fixed, title scrolling, artist fixed, artist scrolling.
+# Text that fits goes in the fixed row; longer text goes in the scrolling row,
+# repeated so the pattern loops seamlessly across the 1024 px width. The addon
+# shows both rows of each pair, so it never needs to know which one is used.
+COMPACT_W, COMPACT_ROW_H = 1024, 16
+COMPACT_VIEW_PX = 150   # width the addon shows at once (1:1 in game)
+COMPACT_GAP_PX = 40     # space between repeats of scrolling text
 STATUS_INTERVAL_SECONDS = 2.0
 DEBOUNCE_SECONDS = 0.35
 POLL_INTERVAL_SECONDS = 0.5
@@ -83,6 +104,52 @@ WOW_PROCESS_NAMES = {
 SPOTIFY_PROCESS_NAMES = {
     "spotify.exe",
 }
+
+# Players the companion can follow. Each one is found among Windows' media
+# sessions by its app id (session_ids), and is "running" when one of its
+# processes is open. YouTube Music is followed only as an installed app (the
+# web app installed from Chrome or Edge, or the desktop app), never a browser
+# tab, so another tab's video can't be picked up by mistake.
+MUSIC_SOURCES = {
+    "spotify": {
+        "name": "Spotify",
+        "session_ids": ("spotify",),
+        "processes": SPOTIFY_PROCESS_NAMES,
+        "start_apps": ("Spotify",),
+    },
+    "apple_music": {
+        "name": "Apple Music",
+        "session_ids": ("applemusic", "itunes"),
+        "processes": {"applemusic.exe", "itunes.exe"},
+        "start_apps": ("Apple Music", "iTunes"),
+    },
+    "youtube_music": {
+        "name": "YouTube Music",
+        "session_ids": (
+            "cinhimbnkkaeohfgghhklpknlkffjgod",  # YouTube Music installed from Chrome or Edge
+            "youtube-music",                     # th-ch YouTube Music desktop app
+            "youtubemusic",
+            "ytmdesktop",
+        ),
+        # The web app runs inside chrome.exe / msedge.exe, so it counts as running
+        # once Windows shows its media session; the desktop app also by process.
+        "processes": {"youtube music.exe", "youtube music desktop app.exe"},
+        "start_apps": ("YouTube Music",),
+        "missing_hint": (
+            "Couldn't find the YouTube Music app.\n\n"
+            "Open music.youtube.com in Chrome or Edge and click Install in the "
+            "address bar, then try again."
+        ),
+    },
+}
+DEFAULT_MUSIC_SOURCE = "spotify"
+MUSIC_PROCESS_NAMES = set().union(
+    *(s["processes"] for s in MUSIC_SOURCES.values() if s["processes"])
+)
+
+
+def source_info(source):
+    return MUSIC_SOURCES.get(source) or MUSIC_SOURCES[DEFAULT_MUSIC_SOURCE]
 
 # ---------------------------------------------------------------------------
 # Logging (the app usually runs without a console, so errors go to a file)
@@ -260,6 +327,44 @@ def launch_spotify():
         return False
 
 
+def _find_start_app_id(names):
+    """App id of the first Start menu entry whose name matches, or None."""
+    wanted = ",".join("'" + n.replace("'", "''") + "'" for n in names)
+    script = (
+        f"$n=@({wanted}); "
+        "foreach($x in $n){ $a = Get-StartApps | Where-Object { $_.Name -eq $x } | "
+        "Select-Object -First 1; if($a){ $a.AppID; break } }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.splitlines()[0].strip() if out else None
+
+
+def launch_source(source):
+    """Start the chosen player. Returns True if a launch was attempted."""
+    if source == "spotify":
+        return launch_spotify()
+    names = source_info(source)["start_apps"]
+    if not names:
+        return False
+    app_id = _find_start_app_id(names)
+    try:
+        if app_id:
+            os.startfile("shell:AppsFolder\\" + app_id)
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _run_refresh_hotkey_listener(app_ui, stop_event):
     user32 = ctypes.windll.user32
     registered = user32.RegisterHotKey(
@@ -282,6 +387,38 @@ def _run_refresh_hotkey_listener(app_ui, stop_event):
                 time.sleep(0.05)
     finally:
         user32.UnregisterHotKey(None, HOTKEY_ID_REFRESH)
+
+
+def parse_version(text):
+    """'v1.2.0' -> (1, 2, 0); None if it isn't a plain version number."""
+    text = (text or "").strip().lstrip("vV")
+    parts = text.split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def fetch_latest_version():
+    """Newest published release on GitHub, as a version string, or None."""
+    request = urllib.request.Request(
+        RELEASES_API_URL,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"MusicBridgeCompanion/{APP_VERSION}",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        data = json.load(response)
+    tag = data.get("tag_name") if isinstance(data, dict) else None
+    return tag.strip().lstrip("vV") if parse_version(tag) else None
+
+
+def is_newer_version(latest, current=None):
+    a, b = parse_version(latest), parse_version(current or UPDATE_COMPARE_VERSION)
+    if not a or not b:
+        return False
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
 
 
 def load_config():
@@ -347,6 +484,16 @@ def is_autostart_enabled():
             return True
     except OSError:
         return False
+
+
+def refresh_autostart():
+    """Point an existing Start with Windows entry at this copy of the app
+    (the .exe was renamed from SpotifyBridgeCompanion to MusicBridgeCompanion)."""
+    try:
+        if is_autostart_enabled():
+            set_autostart(True)
+    except Exception:
+        log_msg("Updating Start with Windows failed:" + "\n" + traceback.format_exc())
 
 
 def set_autostart(enabled):
@@ -676,8 +823,8 @@ def find_addon_folder(parent=None, force_prompt=False):
                 return p
 
         change_now = messagebox.askyesno(
-            "SpotifyBridge Folder Not Detected",
-            "Could not automatically detect a valid SpotifyBridge AddOn folder.\n\n"
+            "MusicBridge Folder Not Detected",
+            "Could not automatically detect the MusicBridge addon folder (named SpotifyBridge).\n\n"
             "Would you like to choose or change the destination folder now?",
             parent=parent,
         )
@@ -686,7 +833,7 @@ def find_addon_folder(parent=None, force_prompt=False):
 
     while True:
         messagebox.showinfo(
-            "Locate SpotifyBridge AddOn Folder",
+            "Locate the MusicBridge Addon Folder",
             "Please direct app to WoW AddOns folder.\n\n"
             "Typical path:\n"
             "World of Warcraft\\<version>\\Interface\\AddOns\\SpotifyBridge\n"
@@ -711,7 +858,7 @@ def find_addon_folder(parent=None, force_prompt=False):
         retry = messagebox.askyesno(
             "SpotifyBridge.lua Not Found",
             f"Could not find SpotifyBridge.lua inside:\n{resolved}\n\n"
-            "Make sure you selected the SpotifyBridge folder inside Interface\\AddOns.\n"
+            "Make sure you selected the addon's folder (still named SpotifyBridge) inside Interface\\AddOns.\n"
             "Do you want to try selecting it again?",
             parent=parent,
         )
@@ -747,21 +894,31 @@ def write_blank_slot(path):
     Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(path, format="TGA")
 
 
+def compact_slot_path(slots_dir, slot):
+    return os.path.join(slots_dir, f"slot_{slot}c.tga")
+
+
+def blank_slot_files(slots_dir, slot):
+    """Blank both images of a slot (full view and compact view)."""
+    write_blank_slot(os.path.join(slots_dir, f"slot_{slot}.tga"))
+    write_blank_slot(compact_slot_path(slots_dir, slot))
+
+
 def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
     log_fn = log_fn or log_msg
     action = "Resetting" if force_reset else "Checking"
     log_fn(f"{action} {MAX_SLOTS} texture slots in {slots_dir}...")
     reset_count = 0
     for i in range(1, MAX_SLOTS + 1):
-        path = os.path.join(slots_dir, f"slot_{i}.tga")
-        if force_reset or not os.path.exists(path):
-            try:
-                write_blank_slot(path)
-                reset_count += 1
-            except OSError as e:
-                log_fn(f"Could not write {path}: {e}")
+        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
+            if force_reset or not os.path.exists(path):
+                try:
+                    write_blank_slot(path)
+                    reset_count += 1
+                except OSError as e:
+                    log_fn(f"Could not write {path}: {e}")
     if force_reset:
-        log_fn(f"Cleared {reset_count}/{MAX_SLOTS} slot textures in {slots_dir}.")
+        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
 
 
 def reset_pool_if_safe(slots_dir):
@@ -792,35 +949,35 @@ def _is_window_cloaked(hwnd):
 
 
 def _scan_processes():
-    """One process snapshot -> (set of WoW pids, spotify running)."""
+    """One process snapshot -> (set of WoW pids, set of open music player exe names)."""
     wow_pids = set()
-    spotify_open = False
+    music_open = set()
     kernel32 = ctypes.windll.kernel32
     snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot == wintypes.HANDLE(-1).value:
-        return wow_pids, spotify_open
+        return wow_pids, music_open
 
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
-            return wow_pids, spotify_open
+            return wow_pids, music_open
 
         while True:
             exe_name = (entry.szExeFile or "").lower()
             if exe_name in WOW_PROCESS_NAMES:
                 wow_pids.add(entry.th32ProcessID)
-            elif exe_name in SPOTIFY_PROCESS_NAMES:
-                spotify_open = True
+            elif exe_name in MUSIC_PROCESS_NAMES:
+                music_open.add(exe_name)
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
                 break
-        return wow_pids, spotify_open
+        return wow_pids, music_open
     finally:
         kernel32.CloseHandle(snapshot)
 
 
 _PROC_LOCK = threading.Lock()
-_PROC_CACHE = {"time": -1e9, "wow": set(), "spotify": False}
+_PROC_CACHE = {"time": -1e9, "wow": set(), "music": set()}
 
 
 def get_process_state(max_age=PROCESS_CACHE_SECONDS):
@@ -828,15 +985,23 @@ def get_process_state(max_age=PROCESS_CACHE_SECONDS):
     with _PROC_LOCK:
         now = time.monotonic()
         if now - _PROC_CACHE["time"] >= max_age:
-            wow_pids, spotify_open = _scan_processes()
+            wow_pids, music_open = _scan_processes()
             _PROC_CACHE["wow"] = wow_pids
-            _PROC_CACHE["spotify"] = spotify_open
+            _PROC_CACHE["music"] = music_open
             _PROC_CACHE["time"] = now
-        return set(_PROC_CACHE["wow"]), _PROC_CACHE["spotify"]
+        return set(_PROC_CACHE["wow"]), set(_PROC_CACHE["music"])
+
+
+def is_source_open(source, max_age=PROCESS_CACHE_SECONDS):
+    """True when the chosen player's process is open."""
+    processes = source_info(source)["processes"]
+    if not processes:
+        return True
+    return bool(get_process_state(max_age)[1] & processes)
 
 
 def is_spotify_open(max_age=PROCESS_CACHE_SECONDS):
-    return get_process_state(max_age)[1]
+    return is_source_open("spotify", max_age)
 
 
 def is_wow_open(max_age=PROCESS_CACHE_SECONDS):
@@ -891,7 +1056,49 @@ def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
     draw.text((12, 12), _fit_text(draw, title, font_title, max_w), fill=(29, 185, 84, 255), font=font_title)
     draw.text((12, 40), _fit_text(draw, artist, font_artist, max_w), fill=(230, 230, 230, 255), font=font_artist)
 
+    if UPDATE_AVAILABLE:
+        try:
+            font_notice = ImageFont.truetype("arial.ttf", 12)
+        except IOError:
+            font_notice = ImageFont.load_default()
+        text = f"Companion update available: v{UPDATE_AVAILABLE}"
+        draw.text((12, 59), _fit_text(draw, text, font_notice, max_w), fill=(255, 209, 0, 255), font=font_notice)
+
     img.save(os.path.join(slots_dir, f"slot_{slot}.tga"), format="TGA")
+    render_compact_tga(slots_dir, slot, title, artist)
+
+
+def _draw_compact_row(draw, row_fixed, row_scroll, text, font, color):
+    width = draw.textlength(text, font=font)
+    size = getattr(font, "size", 16)
+    def y_for(row):
+        return row * COMPACT_ROW_H + max(0, (COMPACT_ROW_H - size) // 2 - 1)
+    if width <= COMPACT_VIEW_PX - 4:
+        draw.text((2, y_for(row_fixed)), text, fill=color, font=font)
+        return
+    max_text = COMPACT_W - COMPACT_GAP_PX
+    if width > max_text:
+        text = _fit_text(draw, text, font, max_text)
+        width = draw.textlength(text, font=font)
+    repeats = max(1, int(COMPACT_W // (width + COMPACT_GAP_PX)))
+    period = COMPACT_W / repeats  # divides the width exactly, so the loop is seamless
+    for i in range(repeats):
+        draw.text((round(i * period), y_for(row_scroll)), text, fill=color, font=font)
+
+
+def render_compact_tga(slots_dir, slot, title, artist):
+    img = Image.new("RGBA", (COMPACT_W, COMPACT_ROW_H * 4), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    try:
+        font_title = ImageFont.truetype("arialbd.ttf", 13)
+        font_artist = ImageFont.truetype("arial.ttf", 12)
+    except IOError:
+        font_title = ImageFont.load_default()
+        font_artist = ImageFont.load_default()
+    _draw_compact_row(draw, 0, 1, title, font_title, (29, 185, 84, 255))
+    _draw_compact_row(draw, 2, 3, artist, font_artist, (230, 230, 230, 255))
+    img.save(compact_slot_path(slots_dir, slot), format="TGA")
+
 
 
 async def read_thumbnail_bytes(thumbnail_ref):
@@ -911,7 +1118,7 @@ async def read_thumbnail_bytes(thumbnail_ref):
         return None
 
 
-async def _spotify_sessions():
+async def _source_sessions(source):
     sessions = await MediaManager.request_async()
     all_sessions = list(sessions.get_sessions() or [])
     current = sessions.get_current_session()
@@ -923,33 +1130,51 @@ async def _spotify_sessions():
         if s not in candidates:
             candidates.append(s)
 
-    return [
-        s for s in candidates
-        if "spotify" in (s.source_app_user_model_id or "").lower()
-    ]
+    ids = source_info(source)["session_ids"]
+    if not ids:
+        return candidates
+
+    def rank(s):
+        aumid = (s.source_app_user_model_id or "").lower()
+        for index, i in enumerate(ids):
+            if i in aumid:
+                return index
+        return None
+
+    matched = [(rank(s), n, s) for n, s in enumerate(candidates)]
+    matched = [m for m in matched if m[0] is not None]
+    matched.sort(key=lambda m: (m[0], m[1]))  # dedicated apps before browsers
+    return [m[2] for m in matched]
 
 
-async def get_spotify_track():
-    for session in await _spotify_sessions():
+def not_playing_text(source):
+    return f"Open {source_info(source)['name']} to start"
+
+
+async def get_track(source):
+    """(title, artist, cover, session_found) for the chosen music source."""
+    sessions = await _source_sessions(source)
+    for session in sessions:
         info = await session.try_get_media_properties_async()
         if info and (info.title or info.artist):
             title = info.title or "Unknown Track"
             artist = info.artist or "Unknown Artist"
-            return title, artist, None  # album art is not used
+            return title, artist, None, True  # album art is not used
 
-    return "Not Playing", "Open Spotify to start", None
+    return "Not Playing", not_playing_text(source), None, bool(sessions)
 
 
-async def control_spotify(action):
-    """Play/pause or skip Spotify through Windows' media-session API.
+async def control_player(action, source):
+    """Play/pause or skip the chosen player through Windows' media-session API.
 
     No key presses are sent, so nothing reaches the game window.
     action: "play_pause", "next" or "prev".
     """
+    name = source_info(source)["name"]
     try:
-        sessions = await _spotify_sessions()
+        sessions = await _source_sessions(source)
         if not sessions:
-            log_msg(f"No Spotify media session found for '{action}'.")
+            log_msg(f"No {name} media session found for '{action}'.")
             return False
         session = sessions[0]
         if action == "next":
@@ -959,11 +1184,181 @@ async def control_spotify(action):
         else:
             ok = await session.try_toggle_play_pause_async()
         if not ok:
-            log_msg(f"Spotify did not accept '{action}'.")
+            log_msg(f"{name} did not accept '{action}'.")
         return bool(ok)
     except Exception:
-        log_msg(f"Spotify control '{action}' failed:\n" + traceback.format_exc())
+        log_msg(f"{name} control '{action}' failed:\n" + traceback.format_exc())
         return False
+
+
+# ----- Music app volume -----
+# Changes only the music app's own volume (its slider in the Windows volume
+# mixer) through the Core Audio session API, called with plain ctypes COM.
+# WoW's volume and the system volume are never touched.
+# Steps follow loudness, not a straight line: ears hear the bottom of the range
+# as nearly silent, so the low end gets smaller steps. The lowest step is 4%,
+# never 0: volume down shouldn't mute (Play / Pause does that).
+VOLUME_LEVELS = (0.04, 0.07, 0.10, 0.14, 0.19, 0.25, 0.32, 0.40, 0.50, 0.62, 0.75, 0.87, 1.0)
+
+
+def next_volume_level(current, direction):
+    if direction > 0:
+        return next((v for v in VOLUME_LEVELS if v > current + 0.005), VOLUME_LEVELS[-1])
+    if direction < 0:
+        return next((v for v in reversed(VOLUME_LEVELS) if v < current - 0.005), VOLUME_LEVELS[0])
+    return current
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16),
+                ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
+
+    def __init__(self, text):
+        super().__init__()
+        h = text.strip("{}").replace("-", "")
+        self.Data1 = int(h[0:8], 16)
+        self.Data2 = int(h[8:12], 16)
+        self.Data3 = int(h[12:16], 16)
+        for i in range(8):
+            self.Data4[i] = int(h[16 + 2 * i:18 + 2 * i], 16)
+
+
+_CLSID_MMDeviceEnumerator = _GUID("BCDE0395-E52F-467C-8E3D-C4579291692E")
+_IID_IMMDeviceEnumerator = _GUID("A95664D2-9614-4F35-A746-DE8DB63617E6")
+_IID_IAudioSessionManager2 = _GUID("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")
+_IID_IAudioSessionControl2 = _GUID("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")
+_IID_ISimpleAudioVolume = _GUID("87CE5498-68D6-44E5-9215-6DA47EF883D8")
+
+
+def _com_call(obj, index, restype, *args):
+    """Call method number `index` of a COM interface pointer."""
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    # Plain ctypes values keep their type; byref() arguments go as pointers.
+    argtypes = [ctypes.c_void_p] + [type(a) if isinstance(a, ctypes._SimpleCData) else ctypes.c_void_p for a in args]
+    fn = ctypes.WINFUNCTYPE(restype, *argtypes)(vtbl[index])
+    return fn(obj, *args)
+
+
+def _com_release(obj):
+    if obj:
+        _com_call(obj, 2, ctypes.c_ulong)
+
+
+def _process_exe_name(pid):
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_uint32(len(buf))
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return os.path.basename(buf.value).lower()
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def change_app_volume(source, direction, target=None):
+    """Step the music app's volume up (+1) or down (-1), just read it (0), or
+    set it to `target` (0.0-1.0). Returns the level, or None if the app has no
+    audio session right now."""
+    names = {n.lower() for n in source_info(source)["processes"]}
+    ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already set up
+    enumerator = ctypes.c_void_p()
+    device = ctypes.c_void_p()
+    manager = ctypes.c_void_p()
+    sessions = ctypes.c_void_p()
+    new_level = None
+    try:
+        hr = ole32.CoCreateInstance(ctypes.byref(_CLSID_MMDeviceEnumerator), None, 0x17,
+                                    ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enumerator))
+        if hr != 0:
+            raise OSError(f"CoCreateInstance failed: {hr & 0xFFFFFFFF:#x}")
+        # GetDefaultAudioEndpoint(eRender, eMultimedia)
+        _com_call(enumerator, 4, ctypes.HRESULT, ctypes.c_int(0), ctypes.c_int(1), ctypes.byref(device))
+        # Activate(IID_IAudioSessionManager2, CLSCTX_ALL)
+        _com_call(device, 3, ctypes.HRESULT, ctypes.byref(_IID_IAudioSessionManager2),
+                  ctypes.c_uint32(0x17), ctypes.c_void_p(None), ctypes.byref(manager))
+        _com_call(manager, 5, ctypes.HRESULT, ctypes.byref(sessions))  # GetSessionEnumerator
+        count = ctypes.c_int()
+        _com_call(sessions, 3, ctypes.HRESULT, ctypes.byref(count))
+        for i in range(count.value):
+            control = ctypes.c_void_p()
+            control2 = ctypes.c_void_p()
+            volume = ctypes.c_void_p()
+            try:
+                _com_call(sessions, 4, ctypes.HRESULT, ctypes.c_int(i), ctypes.byref(control))
+                _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_IAudioSessionControl2), ctypes.byref(control2))
+                pid = ctypes.c_uint32()
+                try:
+                    _com_call(control2, 14, ctypes.HRESULT, ctypes.byref(pid))  # GetProcessId
+                except OSError:
+                    continue  # sessions shared by several processes
+                if not pid.value or _process_exe_name(pid.value) not in names:
+                    continue
+                _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(volume))
+                level = ctypes.c_float()
+                _com_call(volume, 4, ctypes.HRESULT, ctypes.byref(level))  # GetMasterVolume
+                if target is not None:
+                    new = min(1.0, max(0.0, float(target)))
+                elif direction == 0:
+                    new_level = level.value
+                    continue
+                else:
+                    new = next_volume_level(level.value, direction)
+                _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(new), ctypes.c_void_p(None))  # SetMasterVolume
+                new_level = new
+            finally:
+                _com_release(volume)
+                _com_release(control2)
+                _com_release(control)
+    finally:
+        _com_release(sessions)
+        _com_release(manager)
+        _com_release(device)
+        _com_release(enumerator)
+    return new_level
+
+
+# The addon changes the music app's volume in the Windows mixer, which Windows
+# remembers. So the level from before the first change is saved, and put back
+# once WoW is closed (also after a crash: on the next start).
+def remember_volume_before_change(source):
+    saved = load_config().get("volume_restore") or {}
+    if source in saved:
+        return
+    level = change_app_volume(source, 0)
+    if level is not None:
+        saved[source] = round(level, 3)
+        update_config(volume_restore=saved)
+
+
+def has_volume_to_restore():
+    return bool(load_config().get("volume_restore"))
+
+
+def restore_changed_volumes():
+    """Put back volumes the addon changed. Ones whose app isn't running stay
+    saved and are tried again later."""
+    saved = load_config().get("volume_restore") or {}
+    if not saved:
+        return
+    left = {}
+    for source, level in saved.items():
+        if source not in MUSIC_SOURCES:
+            continue
+        try:
+            done = change_app_volume(source, 0, target=level)
+        except Exception:
+            log_msg("Restoring the volume failed:\n" + traceback.format_exc())
+            done = None
+        if done is None:
+            left[source] = level
+        else:
+            log_msg(f"Put {source_info(source)['name']} volume back to {round(float(level) * 100)}%.")
+    update_config(volume_restore=left)
 
 
 def read_signal_patch():
@@ -1004,10 +1399,10 @@ def decode_slot(rgb):
 
 
 class CompanionAppUI:
-    STOP_TOOLTIP_RUNNING = "Pause Spotify polling and signal checks."
-    STOP_TOOLTIP_STOPPED = "Resume Spotify polling and signal checks."
-    REFRESH_TOOLTIP = "Force re-check Spotify and re-render the next TGA slots."
-    START_SPOTIFY_TOOLTIP = "Launch Spotify when it is not currently running."
+    STOP_TOOLTIP_RUNNING = "Pause music polling and signal checks."
+    STOP_TOOLTIP_STOPPED = "Resume music polling and signal checks."
+    REFRESH_TOOLTIP = "Re-check your music player and re-render the next TGA slots."
+    SOURCE_TOOLTIP = "Which music player MusicBridge follows and controls."
 
     TRAY_SHOW = 1001
     TRAY_START_SPOTIFY = 1002
@@ -1015,17 +1410,25 @@ class CompanionAppUI:
     TRAY_CLOSE_HIDES = 1004
     TRAY_AUTOSTART = 1005
     TRAY_QUIT = 1006
+    TRAY_UPDATE_CHECK = 1007
+    TRAY_UPDATE_DOWNLOAD = 1008
+    TRAY_SOURCE_BASE = 1100  # + index into MUSIC_SOURCES
 
     def __init__(self, root, slots_dir, start_hidden=False):
         self.root = root
         self.slots_dir = slots_dir
         self.config = load_config()
+        saved_source = self.config.get("music_source")
+        self.music_source = saved_source if saved_source in MUSIC_SOURCES else DEFAULT_MUSIC_SOURCE
+        self._source_session_seen = False
+        self.update_version = None
+        self._update_thread = None
         self.tray = None
         self._closing = False
         self._close_dialog = None
-        self.root.title(f"SpotifyBridge Companion v{APP_VERSION}")
+        self.root.title(f"MusicBridge Companion v{APP_VERSION}")
         base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-        self.icon_path = os.path.join(base, "SpotifyBridge.ico")
+        self.icon_path = os.path.join(base, "MusicBridge.ico")
         try:
             self.root.iconbitmap(self.icon_path)
         except Exception:
@@ -1069,12 +1472,101 @@ class CompanionAppUI:
         else:
             self.root.deiconify()
 
+        # First launch: ask which music player to follow (once the window is showing).
+        self._source_dialog = None
+        self._source_question_pending = "music_source" not in self.config
+        if self._source_question_pending and not (start_hidden and self.tray is not None):
+            self.root.after(400, self._ask_music_source)
+
+        # When the window opens and the chosen music app isn't running, offer to start it
+        # (after the first-launch question, if that shows). Not when starting hidden in the tray.
+        self._startup_start_prompt_pending = not (start_hidden and self.tray is not None)
+        if self._startup_start_prompt_pending and not self._source_question_pending:
+            self.root.after(900, self._startup_start_prompt)
+
+        self._start_update_checks()
+
+    # ----- update check -----
+
+    def _update_checks_enabled(self):
+        return self.config.get("update_check", True)
+
+    def _start_update_checks(self):
+        if not self._update_checks_enabled():
+            return
+        if self._update_thread and self._update_thread.is_alive():
+            return
+        self._update_thread = threading.Thread(target=self._update_check_loop, daemon=True)
+        self._update_thread.start()
+
+    def _update_check_loop(self):
+        time.sleep(5)  # let the app finish starting first
+        while self.running and self._update_checks_enabled():
+            try:
+                latest = fetch_latest_version()
+                if latest and is_newer_version(latest):
+                    log_msg(f"Update available: v{latest} (running v{APP_VERSION})")
+                    self.root.after(0, lambda v=latest: self._on_update_found(v))
+                else:
+                    log_msg(f"Update check: up to date (latest release v{latest})")
+            except Exception as e:
+                log_msg(f"Update check failed: {e}")
+            waited = 0
+            while waited < UPDATE_CHECK_INTERVAL and self.running and self._update_checks_enabled():
+                time.sleep(5)
+                waited += 5
+
+    def _on_update_found(self, version):
+        global UPDATE_AVAILABLE
+        if not self.running or not self._update_checks_enabled():
+            return
+        self.update_version = version
+        UPDATE_AVAILABLE = version
+        self._show_update_label()
+        if self.tray is not None and self.config.get("update_notified") != version:
+            self.tray.notify(
+                f"MusicBridge Companion v{version} is available",
+                "Right-click the tray icon and choose Download update.",
+            )
+            self.config = update_config(update_notified=version)
+
+    def _show_update_label(self):
+        label = getattr(self, "version_label", None)
+        if label is None:
+            return
+        if self.update_version:
+            label.configure(text=f"Update available: v{self.update_version}", cursor="hand2", style="Link.TLabel")
+            label.bind("<Button-1>", lambda e: self.open_download_page())
+            tip = getattr(self, "version_tooltip", None)
+            if tip is None:
+                self.version_tooltip = HoverTooltip(label, "Click to open the download page on GitHub.")
+        else:
+            label.configure(text=f"v{APP_VERSION}", cursor="", style="TLabel")
+            label.unbind("<Button-1>")
+
+    def open_download_page(self):
+        try:
+            webbrowser.open(RELEASES_PAGE_URL)
+        except Exception:
+            log_msg("Could not open the download page:\n" + traceback.format_exc())
+
+    def _toggle_update_checks(self):
+        global UPDATE_AVAILABLE
+        enabled = not self._update_checks_enabled()
+        self.config = update_config(update_check=enabled)
+        if enabled:
+            self._start_update_checks()
+        else:
+            self.update_version = None
+            UPDATE_AVAILABLE = None
+            self._show_update_label()
+
     # ----- tray, close and startup behaviour -----
 
     def _start_tray(self):
         tray = TrayIcon(
             self.icon_path,
-            f"SpotifyBridge Companion v{APP_VERSION}",
+            f"MusicBridge Companion v{APP_VERSION}",
             self._tray_menu_items,
             self._on_tray_command,
             lambda: self.root.after(0, self.show_window),
@@ -1089,16 +1581,23 @@ class CompanionAppUI:
     def _tray_menu_items(self):
         # Runs on the tray thread when the menu opens.
         close_action = self.config.get("close_action")
-        items = [(self.TRAY_SHOW, "Show SpotifyBridge", False)]
-        if self.running and not is_spotify_open():
-            items.append((self.TRAY_START_SPOTIFY, "Start Spotify", False))
+        items = [(self.TRAY_SHOW, "Show MusicBridge", False)]
+        source = self.music_source
+        if self.running and self._can_start_source(source) and not is_source_open(source):
+            items.append((self.TRAY_START_SPOTIFY, f"Start {source_info(source)['name']}", False))
+        items.append(None)
+        for index, (key, info) in enumerate(MUSIC_SOURCES.items()):
+            items.append((self.TRAY_SOURCE_BASE + index, f"Music: {info['name']}", key == source))
+        if self.update_version:
+            items.insert(1, (self.TRAY_UPDATE_DOWNLOAD, f"Download update (v{self.update_version})", False))
         items += [
             None,
             (self.TRAY_CLOSE_QUITS, "When I click X: Quit", close_action == "quit"),
             (self.TRAY_CLOSE_HIDES, "When I click X: Minimize to tray", close_action == "tray"),
             (self.TRAY_AUTOSTART, "Start with Windows", is_autostart_enabled()),
+            (self.TRAY_UPDATE_CHECK, "Check for updates", self._update_checks_enabled()),
             None,
-            (self.TRAY_QUIT, "Quit SpotifyBridge", False),
+            (self.TRAY_QUIT, "Quit MusicBridge", False),
         ]
         return items
 
@@ -1109,8 +1608,15 @@ class CompanionAppUI:
             self.TRAY_CLOSE_QUITS: lambda: self._set_close_action("quit"),
             self.TRAY_CLOSE_HIDES: lambda: self._set_close_action("tray"),
             self.TRAY_AUTOSTART: self._toggle_autostart,
+            self.TRAY_UPDATE_CHECK: self._toggle_update_checks,
+            self.TRAY_UPDATE_DOWNLOAD: self.open_download_page,
             self.TRAY_QUIT: self.on_close,
         }
+        keys = list(MUSIC_SOURCES)
+        if self.TRAY_SOURCE_BASE <= cmd_id < self.TRAY_SOURCE_BASE + len(keys):
+            chosen = keys[cmd_id - self.TRAY_SOURCE_BASE]
+            self.root.after(0, lambda: self.set_music_source(chosen))
+            return
         action = actions.get(cmd_id)
         if action:
             self.root.after(0, action)
@@ -1133,7 +1639,7 @@ class CompanionAppUI:
         self.root.withdraw()
         if not self.config.get("tray_notice_shown"):
             self.tray.notify(
-                "SpotifyBridge is still running",
+                "MusicBridge is still running",
                 "It's in the system tray. Right-click the icon to show it or quit.",
             )
             self.config = update_config(tray_notice_shown=True)
@@ -1148,17 +1654,92 @@ class CompanionAppUI:
             self.root.focus_force()
         except tk.TclError:
             pass
+        if getattr(self, "_source_question_pending", False):
+            self.root.after(200, self._ask_music_source)
+
+    def _ask_music_source(self):
+        if self._closing or not self._source_question_pending:
+            return
+        if self._source_dialog is not None and self._source_dialog.winfo_exists():
+            self._source_dialog.lift()
+            return
+        dlg = tk.Toplevel(self.root)
+        self._source_dialog = dlg
+        dlg.withdraw()
+        dlg.title("MusicBridge")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.configure(bg=self.root.cget("bg"))
+        try:
+            dlg.iconbitmap(self.icon_path)
+        except Exception:
+            pass
+
+        body = ttk.Frame(dlg, padding=(18, 16, 18, 14))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Which music player do you use?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(
+            body,
+            text="MusicBridge will show its songs in WoW. You can change this any time "
+                 "under Music source, or from the tray icon.",
+            wraplength=360,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 10))
+
+        choice = tk.StringVar(value=self.music_source)
+        for key, info in MUSIC_SOURCES.items():
+            ttk.Radiobutton(body, text=info["name"], value=key, variable=choice).pack(anchor="w", pady=2)
+
+        def finish():
+            picked = choice.get()
+            self._source_question_pending = False
+            dlg.destroy()
+            self._source_dialog = None
+            self.set_music_source(picked)
+            self.config = update_config(music_source=picked)
+            if getattr(self, "_startup_start_prompt_pending", False):
+                self.root.after(300, self._startup_start_prompt)
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(12, 0))
+        ok_btn = ttk.Button(buttons, text="OK", width=10, command=finish)
+        ok_btn.pack(side="right")
+
+        dlg.protocol("WM_DELETE_WINDOW", finish)
+        dlg.bind("<Return>", lambda _e: finish())
+        dlg.bind("<Escape>", lambda _e: finish())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 3
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.deiconify()
+        apply_titlebar_theme(dlg, bool(self._is_dark_theme))
+        dlg.grab_set()
+        ok_btn.focus_set()
+
+    def _startup_start_prompt(self):
+        """Ask once, when the app opens, to start the chosen music app if it isn't running."""
+        if self._closing or not self._startup_start_prompt_pending:
+            return
+        self._startup_start_prompt_pending = False
+        source = self.music_source
+        if not self._can_start_source(source) or is_source_open(source, max_age=0):
+            return
+        self.prompt_start_spotify(ask=True)
 
     def _tray_start_spotify(self):
-        if is_spotify_open(max_age=0):
+        source = self.music_source
+        name = source_info(source)["name"]
+        if is_source_open(source, max_age=0):
             return
-        if launch_spotify():
-            self.status_var.set("Status: Starting Spotify...")
+        if launch_source(source):
+            self.status_var.set(f"Status: Starting {name}...")
         else:
             self.show_window()
             messagebox.showwarning(
-                "Could Not Launch Spotify",
-                "Could not automatically launch Spotify.\nPlease open Spotify manually.",
+                f"Could Not Launch {name}",
+                source_info(source).get("missing_hint")
+                or f"Could not automatically launch {name}.\nPlease open {name} manually.",
                 parent=self.root,
             )
 
@@ -1210,7 +1791,7 @@ class CompanionAppUI:
         dlg = tk.Toplevel(self.root)
         self._close_dialog = dlg
         dlg.withdraw()
-        dlg.title("SpotifyBridge")
+        dlg.title("MusicBridge")
         dlg.transient(self.root)
         dlg.resizable(False, False)
         dlg.configure(bg=self.root.cget("bg"))
@@ -1221,7 +1802,7 @@ class CompanionAppUI:
 
         body = ttk.Frame(dlg, padding=(18, 16, 18, 14))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Close SpotifyBridge?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(body, text="Close MusicBridge?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         ttk.Label(
             body,
             text="Songs will stop updating in WoW while the companion is closed.",
@@ -1310,8 +1891,11 @@ class CompanionAppUI:
         style.configure("TLabelframe", background=bg, foreground=fg, bordercolor=border)
         style.configure("TLabelframe.Label", background=bg, foreground=muted)
         style.configure("Hint.TLabel", background=bg, foreground=disabled_fg)
+        style.configure("Link.TLabel", background=bg, foreground="#1db954", font=("Segoe UI", 9, "underline"))
         style.configure("TCheckbutton", background=bg, foreground=fg)
         style.map("TCheckbutton", background=[("active", bg)])
+        style.configure("TRadiobutton", background=bg, foreground=fg)
+        style.map("TRadiobutton", background=[("active", bg)])
         style.configure(
             "TButton",
             background=btn_bg,
@@ -1325,6 +1909,30 @@ class CompanionAppUI:
             background=[("active", btn_active), ("disabled", bg)],
             foreground=[("disabled", disabled_fg)],
         )
+        style.configure(
+            "TCombobox",
+            fieldbackground=surface,
+            background=btn_bg,
+            foreground=fg,
+            arrowcolor=fg,
+            bordercolor=border,
+            lightcolor=surface,
+            darkcolor=surface,
+            selectbackground=surface,
+            selectforeground=fg,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", surface)],
+            foreground=[("readonly", fg)],
+            selectbackground=[("readonly", surface)],
+            selectforeground=[("readonly", fg)],
+            background=[("active", btn_active)],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", surface)
+        self.root.option_add("*TCombobox*Listbox.foreground", fg)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", select_bg)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
 
         if hasattr(self, "songs_listbox"):
             self.songs_listbox.configure(
@@ -1342,6 +1950,8 @@ class CompanionAppUI:
             self.refresh_tooltip.set_theme(tip_bg, tip_fg, tip_border)
         if hasattr(self, "start_spotify_tooltip"):
             self.start_spotify_tooltip.set_theme(tip_bg, tip_fg, tip_border)
+        if hasattr(self, "source_tooltip"):
+            self.source_tooltip.set_theme(tip_bg, tip_fg, tip_border)
 
     def _poll_windows_theme(self):
         if self.stop_event.is_set():
@@ -1361,17 +1971,35 @@ class CompanionAppUI:
         self.refresh_btn.pack(side="left", padx=(0, 6))
         self.refresh_tooltip = HoverTooltip(self.refresh_btn, self.REFRESH_TOOLTIP)
 
+        source_name = source_info(self.music_source)["name"]
         self.start_spotify_btn = ttk.Button(
             top_bar,
-            text="Start Spotify",
-            width=13,
+            text=f"Start {source_name}",
+            width=16,
             command=self.prompt_start_spotify,
         )
-        self.start_spotify_tooltip = HoverTooltip(self.start_spotify_btn, self.START_SPOTIFY_TOOLTIP)
+        self.start_spotify_tooltip = HoverTooltip(
+            self.start_spotify_btn, f"Launch {source_name} when it is not currently running."
+        )
 
         self.status_var = tk.StringVar(value="Status: Running")
         self.status_label = ttk.Label(top_bar, textvariable=self.status_var, anchor="w")
         self.status_label.pack(side="left", padx=(6, 0), fill="x", expand=True)
+
+        source_bar = ttk.Frame(self.root, padding=(10, 2, 10, 4))
+        source_bar.pack(fill="x")
+        ttk.Label(source_bar, text="Music source:").pack(side="left", padx=(0, 6))
+        self.source_var = tk.StringVar(value=source_name)
+        self.source_combo = ttk.Combobox(
+            source_bar,
+            textvariable=self.source_var,
+            values=[info["name"] for info in MUSIC_SOURCES.values()],
+            state="readonly",
+            width=14,
+        )
+        self.source_combo.pack(side="left")
+        self.source_combo.bind("<<ComboboxSelected>>", self._on_source_picked)
+        self.source_tooltip = HoverTooltip(self.source_combo, self.SOURCE_TOOLTIP)
 
         folder_bar = ttk.Frame(self.root, padding=(10, 2, 10, 8))
         folder_bar.pack(fill="x")
@@ -1422,26 +2050,65 @@ class CompanionAppUI:
 
         self.root.after(0, _apply)
 
-    def prompt_start_spotify(self):
-        if is_spotify_open(max_age=0):
+    def _source_running(self, source, max_age=PROCESS_CACHE_SECONDS):
+        """Process open, or (for non-Spotify players) a media session was seen."""
+        if is_source_open(source, max_age):
+            return True
+        return source != "spotify" and self._source_session_seen
+
+    @staticmethod
+    def _can_start_source(source):
+        return bool(source_info(source)["start_apps"])
+
+    def _on_source_picked(self, _event=None):
+        picked = self.source_var.get()
+        for key, info in MUSIC_SOURCES.items():
+            if info["name"] == picked:
+                self.set_music_source(key)
+                break
+        self.source_combo.selection_clear()
+
+    def set_music_source(self, source):
+        if source not in MUSIC_SOURCES:
+            return
+        name = source_info(source)["name"]
+        if hasattr(self, "source_var"):
+            self.source_var.set(name)
+        if source == self.music_source:
+            return
+        self.music_source = source
+        self._source_session_seen = False
+        self.config = update_config(music_source=source)
+        self.start_spotify_btn.config(text=f"Start {name}")
+        self.start_spotify_tooltip.set_text(f"Launch {name} when it is not currently running.")
+        log_msg(f"Music source set to {name}.")
+        with self.state_lock:
+            self.force_refresh_requested = True
+
+    def prompt_start_spotify(self, ask=True):
+        source = self.music_source
+        name = source_info(source)["name"]
+        if is_source_open(source, max_age=0):
             self.set_start_spotify_visible(False)
             self.status_var.set("Status: Running")
             return
 
-        should_launch = messagebox.askyesno(
-            "Start Spotify",
-            "Spotify is not currently running.\n\nWould you like to start Spotify now?",
-            parent=self.root,
-        )
-        if not should_launch:
-            return
+        if ask:
+            should_launch = messagebox.askyesno(
+                f"Start {name}",
+                f"{name} is not currently running.\n\nWould you like to start {name} now?",
+                parent=self.root,
+            )
+            if not should_launch:
+                return
 
-        if launch_spotify():
-            self.status_var.set("Status: Starting Spotify...")
+        if launch_source(source):
+            self.status_var.set(f"Status: Starting {name}...")
         else:
             messagebox.showwarning(
-                "Could Not Launch Spotify",
-                "Could not automatically launch Spotify.\nPlease open Spotify manually.",
+                f"Could Not Launch {name}",
+                source_info(source).get("missing_hint")
+                or f"Could not automatically launch {name}.\nPlease open {name} manually.",
                 parent=self.root,
             )
 
@@ -1530,11 +2197,19 @@ class CompanionAppUI:
             self.songs_listbox.insert(tk.END, entry)
             self.songs_listbox.see(tk.END)
             if self.tray is not None:
-                self.tray.set_tooltip(f"SpotifyBridge: {title} — {artist}")
+                self.tray.set_tooltip(f"MusicBridge: {title} — {artist}")
             if self.running:
                 self.status_var.set("Status: Running")
 
         self.root.after(0, _update)
+
+    def _notify_addon_not_seen(self):
+        if self.tray is not None and not self._closing:
+            self.tray.notify(
+                "MusicBridge can't see the addon",
+                "Make sure MusicBridge is enabled on WoW's AddOns screen, then type /reload. "
+                "Keep WoW on your main monitor in windowed or borderless mode.",
+            )
 
     def set_status_text(self, text):
         self.root.after(0, lambda: self.status_var.set(text))
@@ -1581,6 +2256,12 @@ class CompanionAppUI:
         except Exception:
             pass
 
+        # Quitting: put back any music volume changed in game.
+        try:
+            restore_changed_volumes()
+        except Exception:
+            log_msg("Restoring the volume on quit failed:\n" + traceback.format_exc())
+
         # Clear slot textures and the status file on close (only while WoW is closed).
         try:
             reset_pool_if_safe(self.slots_dir)
@@ -1613,6 +2294,7 @@ class CompanionAppUI:
         committed_data = None      # track that has settled and should be staged
         committed_version = 0      # bumps every time committed_data changes
         staged = {}                # slot -> committed_version it was rendered for
+        last_restore_try = 0.0
         last_seen_slot = None      # last slot read back from the addon's signal pixel
         last_poll = 0.0
         last_change_time = 0.0
@@ -1621,8 +2303,9 @@ class CompanionAppUI:
         wow_was_open = is_wow_open(max_age=0)
         wow_open_since = time.monotonic() if wow_was_open else None
         warned_no_readback = False
-        spotify_was_open = is_spotify_open(max_age=0)
-        self.set_start_spotify_visible(not spotify_was_open)
+        current_source = self.music_source
+        spotify_was_open = self._source_running(current_source, max_age=0)
+        self.set_start_spotify_visible(not spotify_was_open and self._can_start_source(current_source))
 
         try:
             while not self.stop_event.is_set():
@@ -1656,10 +2339,14 @@ class CompanionAppUI:
                             set_companion_status(active_slots_dir, True)
                             last_status_write = now
                             last_poll = 0.0
-                            spotify_was_open = is_spotify_open(max_age=0)
-                            self.set_start_spotify_visible(not spotify_was_open)
+                            current_source = self.music_source
+                            spotify_was_open = self._source_running(current_source, max_age=0)
+                            self.set_start_spotify_visible(
+                                not spotify_was_open and self._can_start_source(current_source)
+                            )
                             self.set_status_text(
-                                "Status: Running" if spotify_was_open else "Status: Spotify not running"
+                                "Status: Running" if spotify_was_open
+                                else f"Status: {source_info(current_source)['name']} not running"
                             )
                         else:
                             set_companion_status(active_slots_dir, False)
@@ -1692,19 +2379,48 @@ class CompanionAppUI:
                                 action = "next"
                             elif avg_b > 180 and avg_r < 60 and avg_g < 60:
                                 action = "prev"
-                            if action:
-                                await control_spotify(action)
+                            # Yellow / white: volume. The idle color always has
+                            # R + G = 255, so it can never look like these.
+                            elif avg_r > 180 and avg_g > 180 and avg_b < 60:
+                                action = "volume_up"
+                            elif avg_r > 180 and avg_g > 180 and avg_b > 180:
+                                action = "volume_down"
+                            if action in ("volume_up", "volume_down"):
+                                direction = 1 if action == "volume_up" else -1
+                                source = self.music_source
+                                try:
+                                    loop_ = asyncio.get_running_loop()
+                                    await loop_.run_in_executor(None, remember_volume_before_change, source)
+                                    level = await loop_.run_in_executor(
+                                        None, change_app_volume, source, direction)
+                                    name = source_info(source)["name"]
+                                    if level is None:
+                                        log_msg(f"Volume: no {name} audio playing to change.")
+                                    else:
+                                        log_msg(f"{name} volume set to {round(level * 100)}%.")
+                                        self.set_status_text(f"Status: {name} volume {round(level * 100)}%")
+                                except Exception:
+                                    log_msg("Volume change failed:\n" + traceback.format_exc())
+                                await asyncio.sleep(0.28)
+                                rgb = None
+                            elif action:
+                                await control_player(action, self.music_source)
                                 await asyncio.sleep(0.35)
                                 rgb = None
 
                         now = time.monotonic()
-                        spotify_now_open = is_spotify_open()
+                        source = self.music_source
+                        if source != current_source:
+                            current_source = source
+                            spotify_was_open = None  # re-announce the status for the new source
+                            last_track = None
+                        spotify_now_open = self._source_running(source)
                         if not spotify_now_open:
                             if spotify_was_open:
                                 last_track = None
                                 has_unflushed_change = False
-                            self.set_start_spotify_visible(True)
-                            self.set_status_text("Status: Spotify not running")
+                            self.set_start_spotify_visible(self._can_start_source(source))
+                            self.set_status_text(f"Status: {source_info(source)['name']} not running")
                         else:
                             if not spotify_was_open:
                                 last_poll = 0.0
@@ -1712,10 +2428,14 @@ class CompanionAppUI:
                             self.set_start_spotify_visible(False)
                         spotify_was_open = spotify_now_open
 
-                        if spotify_now_open and (force_refresh or (now - last_poll >= POLL_INTERVAL_SECONDS)):
+                        # Spotify is only polled while it runs. Other players are always
+                        # polled, since their process names vary (store app, browser).
+                        should_poll = spotify_now_open or source != "spotify"
+                        if should_poll and (force_refresh or (now - last_poll >= POLL_INTERVAL_SECONDS)):
                             last_poll = time.monotonic()
                             try:
-                                title, artist, cover_bytes = await get_spotify_track()
+                                title, artist, cover_bytes, found = await get_track(source)
+                                self._source_session_seen = found
                                 track_key = (title, artist, cover_bytes is not None)
                                 if force_refresh or track_key != last_track:
                                     last_track = track_key
@@ -1749,6 +2469,7 @@ class CompanionAppUI:
                                 f"Now Playing: {title} - {artist} (Art: {cover_bytes is not None})"
                             )
 
+
                         # ---- Keep the slots the addon will load next filled with the current song
                         slot_now = decode_slot(rgb)
                         if slot_now is not None:
@@ -1773,7 +2494,7 @@ class CompanionAppUI:
                                 if (0 < ahead <= STAGE_AHEAD) or behind <= KEEP_BEHIND:
                                     continue
                                 try:
-                                    write_blank_slot(os.path.join(active_slots_dir, f"slot_{s_idx}.tga"))
+                                    blank_slot_files(active_slots_dir, s_idx)
                                 except OSError:
                                     pass
                                 del staged[s_idx]
@@ -1789,10 +2510,11 @@ class CompanionAppUI:
                             warned_no_readback = True
                             log_msg(
                                 "WoW is open but the addon's slot pixel can't be read. Check that "
-                                "SpotifyBridge is loaded, WoW is on the primary monitor in windowed or "
+                                "MusicBridge is loaded, WoW is on the primary monitor in windowed or "
                                 "borderless mode, and nothing covers the top-left corner of the screen."
                             )
-                            self.set_status_text("Status: Can't read addon (see companion.log)")
+                            self.set_status_text("Status: Can't see the addon. Is MusicBridge enabled in game?")
+                            self.root.after(0, self._notify_addon_not_seen)
 
                     wow_now_open = is_wow_open()
                     if wow_now_open and not wow_was_open:
@@ -1811,6 +2533,12 @@ class CompanionAppUI:
                         log_msg("WoW Forever closed: reset all slot textures to blank.")
                     wow_was_open = wow_now_open
 
+                    # Volume changed in game: put it back once WoW is closed.
+                    if not wow_now_open and time.monotonic() - last_restore_try >= 5.0:
+                        last_restore_try = time.monotonic()
+                        if has_volume_to_restore():
+                            await asyncio.get_running_loop().run_in_executor(None, restore_changed_volumes)
+
                     await asyncio.sleep(0.05)
                 except Exception:
                     log_msg("Loop error:\n" + traceback.format_exc())
@@ -1821,20 +2549,23 @@ class CompanionAppUI:
 
 def main():
     setup_logging()
-    log_msg(f"SpotifyBridge Companion v{APP_VERSION} starting")
+    log_msg(f"MusicBridge Companion v{APP_VERSION} starting")
 
     root = tk.Tk()
     root.withdraw()
 
     if not acquire_single_instance():
         messagebox.showinfo(
-            "SpotifyBridge Companion",
-            "SpotifyBridge Companion is already running.\n\n"
+            "MusicBridge Companion",
+            "MusicBridge Companion is already running.\n\n"
             "If you can't see its window, look for its icon in the system tray.",
             parent=root,
         )
         root.destroy()
         return
+
+    if getattr(sys, "frozen", False):  # only the .exe, never a run from source
+        refresh_autostart()
 
     addon_dir = find_addon_folder(parent=root)
     if not addon_dir:
