@@ -1249,9 +1249,10 @@ def _process_exe_name(pid):
         kernel32.CloseHandle(handle)
 
 
-def change_app_volume(source, direction):
-    """Step the music app's volume up (+1) or down (-1), or just read it (0).
-    Returns the level (0.0-1.0), or None if the app has no audio session now."""
+def change_app_volume(source, direction, target=None):
+    """Step the music app's volume up (+1) or down (-1), just read it (0), or
+    set it to `target` (0.0-1.0). Returns the level, or None if the app has no
+    audio session right now."""
     names = {n.lower() for n in source_info(source)["processes"]}
     ole32 = ctypes.windll.ole32
     ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already set up
@@ -1290,12 +1291,15 @@ def change_app_volume(source, direction):
                 _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(volume))
                 level = ctypes.c_float()
                 _com_call(volume, 4, ctypes.HRESULT, ctypes.byref(level))  # GetMasterVolume
-                if direction == 0:
+                if target is not None:
+                    new = min(1.0, max(0.0, float(target)))
+                elif direction == 0:
                     new_level = level.value
                     continue
-                target = next_volume_level(level.value, direction)
-                _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(target), ctypes.c_void_p(None))  # SetMasterVolume
-                new_level = target
+                else:
+                    new = next_volume_level(level.value, direction)
+                _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(new), ctypes.c_void_p(None))  # SetMasterVolume
+                new_level = new
             finally:
                 _com_release(volume)
                 _com_release(control2)
@@ -1306,6 +1310,45 @@ def change_app_volume(source, direction):
         _com_release(device)
         _com_release(enumerator)
     return new_level
+
+
+# The addon changes the music app's volume in the Windows mixer, which Windows
+# remembers. So the level from before the first change is saved, and put back
+# once WoW is closed (also after a crash: on the next start).
+def remember_volume_before_change(source):
+    saved = load_config().get("volume_restore") or {}
+    if source in saved:
+        return
+    level = change_app_volume(source, 0)
+    if level is not None:
+        saved[source] = round(level, 3)
+        update_config(volume_restore=saved)
+
+
+def has_volume_to_restore():
+    return bool(load_config().get("volume_restore"))
+
+
+def restore_changed_volumes():
+    """Put back volumes the addon changed. Ones whose app isn't running stay
+    saved and are tried again later."""
+    saved = load_config().get("volume_restore") or {}
+    if not saved:
+        return
+    left = {}
+    for source, level in saved.items():
+        if source not in MUSIC_SOURCES:
+            continue
+        try:
+            done = change_app_volume(source, 0, target=level)
+        except Exception:
+            log_msg("Restoring the volume failed:\n" + traceback.format_exc())
+            done = None
+        if done is None:
+            left[source] = level
+        else:
+            log_msg(f"Put {source_info(source)['name']} volume back to {round(float(level) * 100)}%.")
+    update_config(volume_restore=left)
 
 
 def read_signal_patch():
@@ -2185,6 +2228,12 @@ class CompanionAppUI:
         except Exception:
             pass
 
+        # Quitting: put back any music volume changed in game.
+        try:
+            restore_changed_volumes()
+        except Exception:
+            log_msg("Restoring the volume on quit failed:\n" + traceback.format_exc())
+
         # Clear slot textures and the status file on close (only while WoW is closed).
         try:
             reset_pool_if_safe(self.slots_dir)
@@ -2217,6 +2266,7 @@ class CompanionAppUI:
         committed_data = None      # track that has settled and should be staged
         committed_version = 0      # bumps every time committed_data changes
         staged = {}                # slot -> committed_version it was rendered for
+        last_restore_try = 0.0
         last_seen_slot = None      # last slot read back from the addon's signal pixel
         last_poll = 0.0
         last_change_time = 0.0
@@ -2311,7 +2361,9 @@ class CompanionAppUI:
                                 direction = 1 if action == "volume_up" else -1
                                 source = self.music_source
                                 try:
-                                    level = await asyncio.get_running_loop().run_in_executor(
+                                    loop_ = asyncio.get_running_loop()
+                                    await loop_.run_in_executor(None, remember_volume_before_change, source)
+                                    level = await loop_.run_in_executor(
                                         None, change_app_volume, source, direction)
                                     name = source_info(source)["name"]
                                     if level is None:
@@ -2321,7 +2373,7 @@ class CompanionAppUI:
                                         self.set_status_text(f"Status: {name} volume {round(level * 100)}%")
                                 except Exception:
                                     log_msg("Volume change failed:\n" + traceback.format_exc())
-                                await asyncio.sleep(0.35)
+                                await asyncio.sleep(0.28)
                                 rgb = None
                             elif action:
                                 await control_player(action, self.music_source)
@@ -2452,6 +2504,12 @@ class CompanionAppUI:
                         wow_open_since = None
                         log_msg("WoW Forever closed: reset all slot textures to blank.")
                     wow_was_open = wow_now_open
+
+                    # Volume changed in game: put it back once WoW is closed.
+                    if not wow_now_open and time.monotonic() - last_restore_try >= 5.0:
+                        last_restore_try = time.monotonic()
+                        if has_volume_to_restore():
+                            await asyncio.get_running_loop().run_in_executor(None, restore_changed_volumes)
 
                     await asyncio.sleep(0.05)
                 except Exception:
