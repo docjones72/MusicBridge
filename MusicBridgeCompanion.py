@@ -1361,18 +1361,133 @@ def restore_changed_volumes():
     update_config(volume_restore=left)
 
 
+_user32 = ctypes.windll.user32
+_gdi32 = ctypes.windll.gdi32
+_user32.GetDC.restype = ctypes.c_void_p
+_user32.GetDC.argtypes = [ctypes.c_void_p]
+_user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+_gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+_gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+_gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+_gdi32.SelectObject.restype = ctypes.c_void_p
+_gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_gdi32.BitBlt.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                          ctypes.c_void_p, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+_gdi32.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT,
+                             ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+_gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+_gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+_DPI_PER_MONITOR_V2 = ctypes.c_void_p(-4)
+_SRCCOPY = 0x00CC0020
+_GW_OWNER = 4
+_WOW_WINDOW = {"hwnd": None, "checked": 0.0}
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD), ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+class _DpiAware:
+    """Use real screen pixels on this thread, so window positions and the screen
+    capture agree when Windows display scaling is above 100%."""
+    def __enter__(self):
+        try:
+            fn = _user32.SetThreadDpiAwarenessContext
+            fn.restype = ctypes.c_void_p
+            fn.argtypes = [ctypes.c_void_p]
+            self.old = fn(_DPI_PER_MONITOR_V2)
+        except AttributeError:
+            self.old = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.old:
+            _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(self.old))
+        return False
+
+
+def _find_wow_window():
+    """The largest visible top-level window that belongs to WoW."""
+    wow_pids = get_process_state()[0]
+    if not wow_pids:
+        return None
+    best = [None, 0]
+
+    def visit(hwnd, _):
+        if not _user32.IsWindowVisible(hwnd) or _user32.GetWindow(hwnd, _GW_OWNER) or _is_window_cloaked(hwnd):
+            return True
+        pid = wintypes.DWORD(0)
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in wow_pids:
+            rect = wintypes.RECT()
+            _user32.GetClientRect(hwnd, ctypes.byref(rect))
+            area = (rect.right - rect.left) * (rect.bottom - rect.top)
+            if area > best[1]:
+                best[0], best[1] = hwnd, area
+        return True
+
+    _user32.EnumWindows(_WNDENUMPROC(visit), 0)
+    return best[0]
+
+
+def wow_signal_origin():
+    """Screen position of the top-left corner of WoW's game area, where the addon
+    paints its signal. Works in fullscreen, borderless and windowed mode, on any
+    monitor. Returns None while WoW is minimized."""
+    now = time.monotonic()
+    hwnd = _WOW_WINDOW["hwnd"]
+    if not hwnd or not _user32.IsWindow(hwnd) or now - _WOW_WINDOW["checked"] > 3:
+        hwnd = _find_wow_window()
+        _WOW_WINDOW["hwnd"], _WOW_WINDOW["checked"] = hwnd, now
+    if not hwnd:
+        return 0, 0
+    if _user32.IsIconic(hwnd):
+        return None
+    point = wintypes.POINT(0, 0)
+    if not _user32.ClientToScreen(hwnd, ctypes.byref(point)):
+        return 0, 0
+    return point.x, point.y
+
+
 def read_signal_patch():
+    """Average color of the 2x2 pixels at the top-left of WoW's game area."""
     try:
-        patch = ImageGrab.grab(bbox=(0, 0, 2, 2))
-        raw_pixels = patch.get_flattened_data() if hasattr(patch, "get_flattened_data") else patch.getdata()
-        pixels = list(raw_pixels)
-        if not pixels:
-            return None
-        avg_r = sum(p[0] for p in pixels) / len(pixels)
-        avg_g = sum(p[1] for p in pixels) / len(pixels)
-        avg_b = sum(p[2] for p in pixels) / len(pixels)
-        return avg_r, avg_g, avg_b
-    except OSError:
+        with _DpiAware():
+            origin = wow_signal_origin()
+            if origin is None:
+                return None
+            x, y = origin
+            screen = _user32.GetDC(None)
+            if not screen:
+                return None
+            memory = _gdi32.CreateCompatibleDC(screen)
+            bitmap = _gdi32.CreateCompatibleBitmap(screen, 2, 2)
+            previous = _gdi32.SelectObject(memory, bitmap)
+            try:
+                if not _gdi32.BitBlt(memory, 0, 0, 2, 2, screen, x, y, _SRCCOPY):
+                    return None
+                header = _BITMAPINFOHEADER()
+                header.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+                header.biWidth, header.biHeight = 2, -2
+                header.biPlanes, header.biBitCount = 1, 32
+                buffer = (ctypes.c_ubyte * 16)()
+                _gdi32.SelectObject(memory, previous)
+                if _gdi32.GetDIBits(memory, bitmap, 0, 2, buffer, ctypes.byref(header), 0) != 2:
+                    return None
+            finally:
+                _gdi32.DeleteObject(bitmap)
+                _gdi32.DeleteDC(memory)
+                _user32.ReleaseDC(None, screen)
+        blues, greens, reds = buffer[0::4], buffer[1::4], buffer[2::4]
+        return sum(reds) / 4, sum(greens) / 4, sum(blues) / 4
+    except Exception:
+        log_msg("Reading the signal pixel failed:\n" + traceback.format_exc())
         return None
 
 
