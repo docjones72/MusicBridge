@@ -14,7 +14,7 @@
 **SHA-256 of `MusicBridgeCompanion.exe`:**
 
 ```
-CHECKSUM_GOES_HERE
+8E87C872A722A58650379E46781F2BB07E6FAD1933010E6D98A8F1A54A5FE7D6
 ```
 
 To check your download, run this in PowerShell in the folder you saved it to. It should print the same value:
