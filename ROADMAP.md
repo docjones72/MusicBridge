@@ -1,4 +1,4 @@
-# SpotifyBridge Roadmap
+# MusicBridge Roadmap
 
 Plans change, and these aren't in any fixed order. Suggestions and bug reports are welcome in the [Discord](https://discord.gg/WDmQR4nfG9) (`#suggestions`, `#bug-reports`).
 
@@ -29,7 +29,7 @@ The companion already reads songs through Windows' own media controls, so other 
 
 ## In-game settings panel
 
-- A SpotifyBridge page under **Esc → Options → AddOns**, also opened with `/sp config`.
+- A MusicBridge page under **Esc → Options → AddOns**, also opened with `/mb config`.
 - Every slash-command setting in one place: refresh timer, combat mode, lock window, minimap button, opacity.
 - A button to show the welcome tips again.
 

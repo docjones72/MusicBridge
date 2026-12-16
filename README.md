@@ -1,4 +1,6 @@
-# SpotifyBridge — WoW Forever Addon & Windows Companion
+# MusicBridge — WoW Forever Addon & Windows Companion
+
+*Formerly SpotifyBridge.*
 
 **Created by:** Docjones72
 **Support & Feedback:** [Discord](https://discord.gg/WDmQR4nfG9) (`#help`)
@@ -8,9 +10,9 @@ Display your currently playing Spotify track (title and artist) inside **World o
 
 ---
 
-## Why I Made SpotifyBridge
+## Why I Made MusicBridge
 
-I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause, or see what was playing. SpotifyBridge is for music lovers who want easier access to their music while they play: see the current track and change it right from the game, without leaving it.
+I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause, or see what was playing. MusicBridge is for music lovers who want easier access to their music while they play: see the current track and change it right from the game, without leaving it.
 
 ---
 
@@ -32,9 +34,9 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ![In-game song window](docs/images/4-in-game-song-window.png)
 
-**Keybinds:** bind Next Track, Previous Track, Play / Pause and Toggle Window under **Esc → Options → Keybindings → SpotifyBridge**.
+**Keybinds:** bind Next Track, Previous Track, Play / Pause and Toggle Window under **Esc → Options → Keybindings → MusicBridge**.
 
-![SpotifyBridge keybindings in the WoW Options menu](docs/images/6-keybindings.png)
+![MusicBridge keybindings in the WoW Options menu](docs/images/6-keybindings.png)
 
 <details>
 <summary>Companion console log</summary>
@@ -48,22 +50,22 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 ## Disclaimer & Important Notices
 
 * **Built for WoW Forever:** This addon is designed and tested specifically for the **WoW Forever** client (`_forever_`). Installing it into Retail or standard Classic folders is not supported.
-* **Not Affiliated With Blizzard or Spotify:** SpotifyBridge is an independent, fan-made community tool. It is not endorsed by, affiliated with, sponsored by, or reviewed or approved by Blizzard Entertainment or Spotify AB.
+* **Not Affiliated With Blizzard or Spotify:** MusicBridge is an independent, fan-made community tool. It is not endorsed by, affiliated with, sponsored by, or reviewed or approved by Blizzard Entertainment or Spotify AB.
 * **How In-Game Communication Works (ToS Transparency):**
   * World of Warcraft addons cannot read external files while the game runs and cannot open network connections. The only way an addon can show outside content is an image file in its own folder. WoW also caches images by file path, so a changed file is not picked up until the UI reloads.
   * To work within that, the companion app writes `.tga` song images into the addon's `Slots` folder ahead of time, using a pool of 4,000 numbered files (`slot_1.tga` … `slot_4000.tga`). The **addon itself** moves to the next slot on its own events: after you press Prev / Play / Next, when combat ends, after a loading screen, when chat messages arrive, and on an optional timer (default every 10 seconds). Unused slots are tiny blank 1x1 images.
   * The addon draws a `2x2` pixel square in the top-left corner of the game screen (`0,0`). While idle it shows the addon's current slot number as a color. When you click **Prev**, **Play**, or **Next** (or press a bound key), it briefly flashes red, green, or blue instead. The companion app reads only those 4 screen pixels, and only to learn the current slot and to see those button presses.
   * The companion app controls Spotify through the Windows media-session interface (play/pause, next, previous). It does not send any keyboard or mouse input to the game.
-  * **No Memory Reading or Game Injection:** SpotifyBridge never reads or modifies WoW's process memory, game files, or network packets. It does not use any game data such as your character, combat, chat contents, or inventory, and it never automates gameplay or character actions. The addon uses combat, loading-screen, and chat events only as a signal for *when* to load its next image.
-* **Windows SmartScreen / Antivirus Notice:** Because `SpotifyBridgeCompanion.exe` is distributed as a standalone Windows executable without paid EV signing, Windows Defender SmartScreen may display a prompt on first launch or new releases. Click **More info -> Run anyway** if you downloaded it from the official source. Each release lists the file's SHA-256 checksum; in PowerShell, `Get-FileHash .\SpotifyBridgeCompanion.exe` should print the same value.
+  * **No Memory Reading or Game Injection:** MusicBridge never reads or modifies WoW's process memory, game files, or network packets. It does not use any game data such as your character, combat, chat contents, or inventory, and it never automates gameplay or character actions. The addon uses combat, loading-screen, and chat events only as a signal for *when* to load its next image.
+* **Windows SmartScreen / Antivirus Notice:** Because `MusicBridgeCompanion.exe` is distributed as a standalone Windows executable without paid EV signing, Windows Defender SmartScreen may display a prompt on first launch or new releases. Click **More info -> Run anyway** if you downloaded it from the official source. Each release lists the file's SHA-256 checksum; in PowerShell, `Get-FileHash .\MusicBridgeCompanion.exe` should print the same value.
 * **Use at Your Own Risk:** This software is provided "as is," without warranty of any kind.
 
 ---
 
 ## Where Files Go
 
-* **Companion App Folder (e.g., `C:\SpotifyBridgeCompanion\`):** Place `SpotifyBridgeCompanion.exe` in its own dedicated folder — not inside `Interface\AddOns\`.
-* **WoW Forever Addon Folder (`...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\`):** Installed and updated automatically via **CurseForge**.
+* **Companion App Folder (e.g., `C:\MusicBridgeCompanion\`):** Place `MusicBridgeCompanion.exe` in its own dedicated folder — not inside `Interface\AddOns\`.
+* **WoW Forever Addon Folder (`...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\`):** Installed and updated automatically via **CurseForge**. The folder keeps its original name, so existing installs and settings carry over.
 * **Companion Log (for troubleshooting):** `%APPDATA%\SpotifyBridgeCompanion\companion.log`
 
 ---
@@ -72,11 +74,11 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ### 1. Install the Addon via CurseForge
 1. Open the **CurseForge** app and select your **World of Warcraft: Forever** profile/game directory.
-2. Search for **SpotifyBridge** and click **Install**.
-3. Launch **World of Warcraft: Forever** and confirm **SpotifyBridge** is enabled on the **AddOns** screen (or type `/reload` in chat).
+2. Search for **MusicBridge** and click **Install**.
+3. Launch **World of Warcraft: Forever** and confirm **MusicBridge** is enabled on the **AddOns** screen (or type `/reload` in chat).
 
-### 2. Install & Run `SpotifyBridgeCompanion.exe`
-1. Download `SpotifyBridgeCompanion.exe` from the project's GitHub Releases page and place it in a dedicated folder on your PC (for example, `C:\SpotifyBridgeCompanion\SpotifyBridgeCompanion.exe`). Avoid running it out of a temporary browser download folder.
+### 2. Install & Run `MusicBridgeCompanion.exe`
+1. Download `MusicBridgeCompanion.exe` from the project's GitHub Releases page and place it in a dedicated folder on your PC (for example, `C:\MusicBridgeCompanion\MusicBridgeCompanion.exe`). Avoid running it out of a temporary browser download folder.
 2. If Windows Defender SmartScreen appears on first launch, select **More info -> Run anyway**.
 3. Start the companion **before** WoW if you can. On launch, with WoW closed, it resets all slot images to blanks. If WoW is already open, it leaves the existing files alone.
 4. Open **Spotify** on your PC and start playing a track. The companion detects your playback and fills the next slots in:
@@ -96,8 +98,8 @@ The song window refreshes when:
 * you press **Prev**, **Play**, or **Next** (about 2.5 seconds later, to let Spotify change tracks),
 * combat ends, or you zone / pass a loading screen,
 * chat messages arrive or you send one (at most once every 15 seconds),
-* the optional timer fires (default every **10 seconds**, change it with `/sp auto <seconds>`),
-* you show the window, or run `/sp sync`.
+* the optional timer fires (default every **10 seconds**, change it with `/mb auto <seconds>`),
+* you show the window, or run `/mb sync`.
 
 A song that changes on its own will show at the next of these. The addon does not poll Spotify itself, since addons cannot talk to outside programs.
 
@@ -121,17 +123,17 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 
 | Command | What it does |
 |---|---|
-| `/sp` | Show or hide the window |
-| `/sp help` | List commands |
-| `/sp welcome` | Show the first-run tips window again |
-| `/sp lock` | Lock or unlock window dragging |
-| `/sp combat` | Cycle combat mode (fade / hide / off) |
-| `/sp minimap` | Show or hide the minimap button |
-| `/sp auto <seconds>` | Set the auto-refresh timer (minimum 5, `0` = off) |
-| `/sp status` | Show the addon version, current slot, pool usage, and timer |
-| `/sp version` | Show the addon version |
-| `/sp sync` | Load the next slot now |
-| `/sp reset` | Reset opacity and the minimap button |
+| `/mb` | Show or hide the window |
+| `/mb help` | List commands |
+| `/mb welcome` | Show the first-run tips window again |
+| `/mb lock` | Lock or unlock window dragging |
+| `/mb combat` | Cycle combat mode (fade / hide / off) |
+| `/mb minimap` | Show or hide the minimap button |
+| `/mb auto <seconds>` | Set the auto-refresh timer (minimum 5, `0` = off) |
+| `/mb status` | Show the addon version, current slot, pool usage, and timer |
+| `/mb version` | Show the addon version |
+| `/mb sync` | Load the next slot now |
+| `/mb reset` | Reset opacity and the minimap button |
 
 ---
 
@@ -140,7 +142,7 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 * **Nothing shows up:** Make sure the companion is running and Spotify is playing. Run `/reload` once. Check that nothing covers the top-left corner of the screen, and that WoW runs on your primary monitor in windowed or borderless mode.
 * **Old song still showing:** `/reload`. WoW can hold a cached image until the UI reloads.
 * **Window is blank after a `/reload`, relog, or starting the companion late:** wait for the next refresh, or press **Next**.
-* **Something else is wrong:** post the last lines of `%APPDATA%\SpotifyBridgeCompanion\companion.log` in **#help** on the [Discord](https://discord.gg/WDmQR4nfG9), and include the addon version (`/sp version`) and the companion version (shown in its window title).
+* **Something else is wrong:** post the last lines of `%APPDATA%\SpotifyBridgeCompanion\companion.log` in **#help** on the [Discord](https://discord.gg/WDmQR4nfG9), and include the addon version (`/mb version`) and the companion version (shown in its window title).
 
 ---
 
@@ -150,8 +152,8 @@ The companion app is plain Python, so you can run or build it yourself on Window
 
 ```powershell
 python -m pip install -r requirements.txt
-python SpotifyBridgeCompanion.py          # run it directly
-python build_exe.py                       # build dist\SpotifyBridgeCompanion.exe
+python MusicBridgeCompanion.py          # run it directly
+python build_exe.py                       # build dist\MusicBridgeCompanion.exe
 python build_exe.py --onedir              # or a folder build in dist\onedir\
 ```
 
@@ -161,10 +163,10 @@ Official builds are made by GitHub Actions from this repository (see `.github/wo
 
 ## Support the Project
 
-SpotifyBridge is free and will stay free for everyone. If it has made your sessions better and you would like to say thanks, a tip is appreciated but never expected. Tips do not unlock anything.
+MusicBridge is free and will stay free for everyone. If it has made your sessions better and you would like to say thanks, a tip is appreciated but never expected. Tips do not unlock anything.
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-72a4f2?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/spotifybridge)
 
 ## License
 
-SpotifyBridge is released under the **MIT License** (see `LICENSE`). Copyright (c) 2026 Docjones72. The logo and icon artwork are not covered by the license; please ask before reusing them.
+MusicBridge is released under the **MIT License** (see `LICENSE`). Copyright (c) 2026 Docjones72. The logo and icon artwork are not covered by the license; please ask before reusing them.

@@ -39,8 +39,8 @@ APP_VERSION = "1.1.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
 # Update check: asks GitHub once at start and then once a day whether a newer
 # release exists. Nothing about the user or the game is sent. Turn it off from
 # the tray menu ("Check for updates").
-RELEASES_API_URL = "https://api.github.com/repos/docjones72/SpotifyBridge/releases/latest"
-RELEASES_PAGE_URL = "https://github.com/docjones72/SpotifyBridge/releases/latest"
+RELEASES_API_URL = "https://api.github.com/repos/docjones72/MusicBridge/releases/latest"
+RELEASES_PAGE_URL = "https://github.com/docjones72/MusicBridge/releases/latest"
 UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 UPDATE_AVAILABLE = None  # newer version string once found; also shown in game
 # Testing only: set SPOTIFYBRIDGE_PRETEND_VERSION=0.9.0 to see the update notice.
@@ -404,7 +404,7 @@ def fetch_latest_version():
         RELEASES_API_URL,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": f"SpotifyBridgeCompanion/{APP_VERSION}",
+            "User-Agent": f"MusicBridgeCompanion/{APP_VERSION}",
         },
     )
     with urllib.request.urlopen(request, timeout=10) as response:
@@ -484,6 +484,16 @@ def is_autostart_enabled():
             return True
     except OSError:
         return False
+
+
+def refresh_autostart():
+    """Point an existing Start with Windows entry at this copy of the app
+    (the .exe was renamed from SpotifyBridgeCompanion to MusicBridgeCompanion)."""
+    try:
+        if is_autostart_enabled():
+            set_autostart(True)
+    except Exception:
+        log_msg("Updating Start with Windows failed:" + "\n" + traceback.format_exc())
 
 
 def set_autostart(enabled):
@@ -813,8 +823,8 @@ def find_addon_folder(parent=None, force_prompt=False):
                 return p
 
         change_now = messagebox.askyesno(
-            "SpotifyBridge Folder Not Detected",
-            "Could not automatically detect a valid SpotifyBridge AddOn folder.\n\n"
+            "MusicBridge Folder Not Detected",
+            "Could not automatically detect the MusicBridge addon folder (named SpotifyBridge).\n\n"
             "Would you like to choose or change the destination folder now?",
             parent=parent,
         )
@@ -823,7 +833,7 @@ def find_addon_folder(parent=None, force_prompt=False):
 
     while True:
         messagebox.showinfo(
-            "Locate SpotifyBridge AddOn Folder",
+            "Locate the MusicBridge Addon Folder",
             "Please direct app to WoW AddOns folder.\n\n"
             "Typical path:\n"
             "World of Warcraft\\<version>\\Interface\\AddOns\\SpotifyBridge\n"
@@ -848,7 +858,7 @@ def find_addon_folder(parent=None, force_prompt=False):
         retry = messagebox.askyesno(
             "SpotifyBridge.lua Not Found",
             f"Could not find SpotifyBridge.lua inside:\n{resolved}\n\n"
-            "Make sure you selected the SpotifyBridge folder inside Interface\\AddOns.\n"
+            "Make sure you selected the addon's folder (still named SpotifyBridge) inside Interface\\AddOns.\n"
             "Do you want to try selecting it again?",
             parent=parent,
         )
@@ -1392,7 +1402,7 @@ class CompanionAppUI:
     STOP_TOOLTIP_RUNNING = "Pause music polling and signal checks."
     STOP_TOOLTIP_STOPPED = "Resume music polling and signal checks."
     REFRESH_TOOLTIP = "Re-check your music player and re-render the next TGA slots."
-    SOURCE_TOOLTIP = "Which music player SpotifyBridge follows and controls."
+    SOURCE_TOOLTIP = "Which music player MusicBridge follows and controls."
 
     TRAY_SHOW = 1001
     TRAY_START_SPOTIFY = 1002
@@ -1416,9 +1426,9 @@ class CompanionAppUI:
         self.tray = None
         self._closing = False
         self._close_dialog = None
-        self.root.title(f"SpotifyBridge Companion v{APP_VERSION}")
+        self.root.title(f"MusicBridge Companion v{APP_VERSION}")
         base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-        self.icon_path = os.path.join(base, "SpotifyBridge.ico")
+        self.icon_path = os.path.join(base, "MusicBridge.ico")
         try:
             self.root.iconbitmap(self.icon_path)
         except Exception:
@@ -1509,7 +1519,7 @@ class CompanionAppUI:
         self._show_update_label()
         if self.tray is not None and self.config.get("update_notified") != version:
             self.tray.notify(
-                f"SpotifyBridge Companion v{version} is available",
+                f"MusicBridge Companion v{version} is available",
                 "Right-click the tray icon and choose Download update.",
             )
             self.config = update_config(update_notified=version)
@@ -1550,7 +1560,7 @@ class CompanionAppUI:
     def _start_tray(self):
         tray = TrayIcon(
             self.icon_path,
-            f"SpotifyBridge Companion v{APP_VERSION}",
+            f"MusicBridge Companion v{APP_VERSION}",
             self._tray_menu_items,
             self._on_tray_command,
             lambda: self.root.after(0, self.show_window),
@@ -1565,7 +1575,7 @@ class CompanionAppUI:
     def _tray_menu_items(self):
         # Runs on the tray thread when the menu opens.
         close_action = self.config.get("close_action")
-        items = [(self.TRAY_SHOW, "Show SpotifyBridge", False)]
+        items = [(self.TRAY_SHOW, "Show MusicBridge", False)]
         source = self.music_source
         if self.running and self._can_start_source(source) and not is_source_open(source):
             items.append((self.TRAY_START_SPOTIFY, f"Start {source_info(source)['name']}", False))
@@ -1581,7 +1591,7 @@ class CompanionAppUI:
             (self.TRAY_AUTOSTART, "Start with Windows", is_autostart_enabled()),
             (self.TRAY_UPDATE_CHECK, "Check for updates", self._update_checks_enabled()),
             None,
-            (self.TRAY_QUIT, "Quit SpotifyBridge", False),
+            (self.TRAY_QUIT, "Quit MusicBridge", False),
         ]
         return items
 
@@ -1623,7 +1633,7 @@ class CompanionAppUI:
         self.root.withdraw()
         if not self.config.get("tray_notice_shown"):
             self.tray.notify(
-                "SpotifyBridge is still running",
+                "MusicBridge is still running",
                 "It's in the system tray. Right-click the icon to show it or quit.",
             )
             self.config = update_config(tray_notice_shown=True)
@@ -1650,7 +1660,7 @@ class CompanionAppUI:
         dlg = tk.Toplevel(self.root)
         self._source_dialog = dlg
         dlg.withdraw()
-        dlg.title("SpotifyBridge")
+        dlg.title("MusicBridge")
         dlg.transient(self.root)
         dlg.resizable(False, False)
         dlg.configure(bg=self.root.cget("bg"))
@@ -1664,7 +1674,7 @@ class CompanionAppUI:
         ttk.Label(body, text="Which music player do you use?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         ttk.Label(
             body,
-            text="SpotifyBridge will show its songs in WoW. You can change this any time "
+            text="MusicBridge will show its songs in WoW. You can change this any time "
                  "under Music source, or from the tray icon.",
             wraplength=360,
             justify="left",
@@ -1763,7 +1773,7 @@ class CompanionAppUI:
         dlg = tk.Toplevel(self.root)
         self._close_dialog = dlg
         dlg.withdraw()
-        dlg.title("SpotifyBridge")
+        dlg.title("MusicBridge")
         dlg.transient(self.root)
         dlg.resizable(False, False)
         dlg.configure(bg=self.root.cget("bg"))
@@ -1774,7 +1784,7 @@ class CompanionAppUI:
 
         body = ttk.Frame(dlg, padding=(18, 16, 18, 14))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Close SpotifyBridge?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(body, text="Close MusicBridge?", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         ttk.Label(
             body,
             text="Songs will stop updating in WoW while the companion is closed.",
@@ -2169,7 +2179,7 @@ class CompanionAppUI:
             self.songs_listbox.insert(tk.END, entry)
             self.songs_listbox.see(tk.END)
             if self.tray is not None:
-                self.tray.set_tooltip(f"SpotifyBridge: {title} — {artist}")
+                self.tray.set_tooltip(f"MusicBridge: {title} — {artist}")
             if self.running:
                 self.status_var.set("Status: Running")
 
@@ -2178,8 +2188,8 @@ class CompanionAppUI:
     def _notify_addon_not_seen(self):
         if self.tray is not None and not self._closing:
             self.tray.notify(
-                "SpotifyBridge can't see the addon",
-                "Make sure SpotifyBridge is enabled on WoW's AddOns screen, then type /reload. "
+                "MusicBridge can't see the addon",
+                "Make sure MusicBridge is enabled on WoW's AddOns screen, then type /reload. "
                 "Keep WoW on your main monitor in windowed or borderless mode.",
             )
 
@@ -2482,10 +2492,10 @@ class CompanionAppUI:
                             warned_no_readback = True
                             log_msg(
                                 "WoW is open but the addon's slot pixel can't be read. Check that "
-                                "SpotifyBridge is loaded, WoW is on the primary monitor in windowed or "
+                                "MusicBridge is loaded, WoW is on the primary monitor in windowed or "
                                 "borderless mode, and nothing covers the top-left corner of the screen."
                             )
-                            self.set_status_text("Status: Can't see the addon. Is SpotifyBridge enabled in game?")
+                            self.set_status_text("Status: Can't see the addon. Is MusicBridge enabled in game?")
                             self.root.after(0, self._notify_addon_not_seen)
 
                     wow_now_open = is_wow_open()
@@ -2521,20 +2531,23 @@ class CompanionAppUI:
 
 def main():
     setup_logging()
-    log_msg(f"SpotifyBridge Companion v{APP_VERSION} starting")
+    log_msg(f"MusicBridge Companion v{APP_VERSION} starting")
 
     root = tk.Tk()
     root.withdraw()
 
     if not acquire_single_instance():
         messagebox.showinfo(
-            "SpotifyBridge Companion",
-            "SpotifyBridge Companion is already running.\n\n"
+            "MusicBridge Companion",
+            "MusicBridge Companion is already running.\n\n"
             "If you can't see its window, look for its icon in the system tray.",
             parent=root,
         )
         root.destroy()
         return
+
+    if getattr(sys, "frozen", False):  # only the .exe, never a run from source
+        refresh_autostart()
 
     addon_dir = find_addon_folder(parent=root)
     if not addon_dir:

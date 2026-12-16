@@ -1,8 +1,8 @@
-"""Build SpotifyBridgeCompanion.exe (run this on Windows).
+"""Build MusicBridgeCompanion.exe (run this on Windows).
 
-Usage, from the folder that holds this file and SpotifyBridgeCompanion.py:
-    python build_exe.py            one file:  dist\\SpotifyBridgeCompanion.exe
-    python build_exe.py --onedir   a folder:  dist\\onedir\\SpotifyBridgeCompanion\\
+Usage, from the folder that holds this file and MusicBridgeCompanion.py:
+    python build_exe.py            one file:  dist\\MusicBridgeCompanion.exe
+    python build_exe.py --onedir   a folder:  dist\\onedir\\MusicBridgeCompanion\\
 
 It needs the same Python you use to run the app, with its packages installed
 (pip install -r requirements.txt). PyInstaller is installed for you if it is missing.
@@ -14,9 +14,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = "SpotifyBridgeCompanion.py"
-ICON = "SpotifyBridge.ico"
-NAME = "SpotifyBridgeCompanion"
+SCRIPT = "MusicBridgeCompanion.py"
+ICON = "MusicBridge.ico"
+NAME = "MusicBridgeCompanion"
 
 
 def read_version():
@@ -45,11 +45,11 @@ def write_version_file(version):
     StringFileInfo([
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Docjones72'),
-        StringStruct('FileDescription', 'SpotifyBridge Companion'),
+        StringStruct('FileDescription', 'MusicBridge Companion'),
         StringStruct('FileVersion', '{version}'),
         StringStruct('InternalName', '{NAME}'),
         StringStruct('OriginalFilename', '{NAME}.exe'),
-        StringStruct('ProductName', 'SpotifyBridge'),
+        StringStruct('ProductName', 'MusicBridge'),
         StringStruct('ProductVersion', '{version}')
       ])
     ]),
