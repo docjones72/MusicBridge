@@ -79,6 +79,9 @@ SLOT_B_STEP = 10
 STAGE_AHEAD = 3
 KEEP_BEHIND = 3      # full-size slots kept behind the current one; older ones shrink to a blank
 IDLE_READ_INTERVAL_SECONDS = 0.25   # slot read rate while WoW is open but not in front
+# Each read makes Windows copy a frame from the game, so reading too often makes
+# WoW stutter. 0.15s still catches every button flash (the addon shows them 0.25s).
+FOCUSED_READ_INTERVAL_SECONDS = 0.15
 NO_READBACK_WARN_SECONDS = 20.0
 
 CONFIG_DIR = os.path.join(
@@ -2496,7 +2499,8 @@ class CompanionAppUI:
                         wow_running = is_wow_open()
                         now_focused = is_wow_focused() if wow_running else False
                         rgb = None
-                        if now_focused or (wow_running and now - last_idle_read >= IDLE_READ_INTERVAL_SECONDS):
+                        read_gap = FOCUSED_READ_INTERVAL_SECONDS if now_focused else IDLE_READ_INTERVAL_SECONDS
+                        if wow_running and now - last_idle_read >= read_gap:
                             last_idle_read = now
                             rgb = read_signal_patch()
 
