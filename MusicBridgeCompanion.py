@@ -2434,6 +2434,7 @@ class CompanionAppUI:
         last_poll = 0.0
         last_change_time = 0.0
         last_idle_read = 0.0
+        last_flash, last_flash_time = None, 0.0
         has_unflushed_change = False
         wow_was_open = is_wow_open(max_age=0)
         wow_open_since = time.monotonic() if wow_was_open else None
@@ -2525,6 +2526,16 @@ class CompanionAppUI:
                             # high in red and blue too (their blue never passes 234).
                             elif avg_r > 245 and avg_g < 10 and avg_b > 245:
                                 action = "mute"
+                            # A flash lasts longer than the gap between reads, so the
+                            # same flash can be seen twice: act once per flash. A held
+                            # colour still repeats every 0.5s (back-to-back volume steps).
+                            if action is not None:
+                                if action == last_flash and now - last_flash_time < 0.5:
+                                    action = None
+                                else:
+                                    last_flash, last_flash_time = action, now
+                            elif rgb is not None:
+                                last_flash = None
                             if action == "mute":
                                 source = self.music_source
                                 try:
