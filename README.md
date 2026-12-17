@@ -36,11 +36,11 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ![Compact song window](docs/images/5-compact-view.png)
 
-**Settings:** opacity, compact view, lock, minimap button, combat behaviour and refresh timer. Open it with the cog or `/mb config`.
+**Settings:** opacity, compact view, window size, title and artist colours, lock, minimap button, combat behaviour and refresh timer. Open it with the cog or `/mb config`.
 
 ![MusicBridge settings window](docs/images/6-settings.png)
 
-**Keybinds:** bind Next Track, Previous Track, Play / Pause, Toggle Window and music volume under **Esc → Options → Keybindings → MusicBridge**.
+**Keybinds:** bind Next Track, Previous Track, Play / Pause, Toggle Window, music volume and Mute / Unmute Music under **Esc → Options → Keybindings → MusicBridge**.
 
 ![MusicBridge keybindings in the WoW Options menu](docs/images/7-keybindings.png)
 
@@ -53,7 +53,7 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 * **How In-Game Communication Works (ToS Transparency):**
   * World of Warcraft addons cannot read external files while the game runs and cannot open network connections. The only way an addon can show outside content is an image file in its own folder. WoW also caches images by file path, so a changed file is not picked up until the UI reloads.
   * To work within that, the companion app writes `.tga` song images into the addon's `Slots` folder ahead of time, using a pool of 4,000 numbered files (`slot_1.tga` … `slot_4000.tga`). The **addon itself** moves to the next slot on its own events: after you press Prev / Play / Next, when combat ends, after a loading screen, when chat messages arrive, and on an optional timer (default every 10 seconds). Unused slots are tiny blank 1x1 images.
-  * The addon draws a `2x2` pixel square in the top-left corner of the game screen (`0,0`). While idle it shows the addon's current slot number as a color. When you click **Prev**, **Play**, **Next**, or volume **−** / **+** (or press a bound key), it briefly flashes red, green, blue, white or yellow instead. The companion app reads only those 4 screen pixels, and only to learn the current slot and to see those button presses.
+  * The addon draws a `2x2` pixel square in the top-left corner of the game screen (`0,0`). While idle it shows the addon's current slot number as a color. When you click **Prev**, **Play**, **Next**, or volume **−** / **+** (or press a bound key), it briefly flashes red, green, blue, white, yellow or magenta instead. The companion app reads only those 4 screen pixels, and only to learn the current slot and to see those button presses.
   * The companion app controls your music app through the Windows media-session interface (play/pause, next, previous). Volume changes use the music app's own slider in the Windows volume mixer, never WoW's or your system volume, and the companion puts it back the way it was when WoW closes. It does not send any keyboard or mouse input to the game.
   * **Update check:** about once a day the companion asks GitHub for the latest release number, so it can tell you when an update is out. Nothing about you or the game is sent. Turn it off from the tray menu (**Check for updates**).
   * **No Memory Reading or Game Injection:** MusicBridge never reads or modifies WoW's process memory, game files, or network packets. It does not use any game data such as your character, combat, chat contents, or inventory, and it never automates gameplay or character actions. The addon uses combat, loading-screen, and chat events only as a signal for *when* to load its next image.
@@ -97,6 +97,7 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 * **Spotify** and **Apple Music:** the Windows apps.
 * **YouTube Music:** the installed app only, not a browser tab. Install it from music.youtube.com in Chrome or Edge (the **Install** icon in the address bar), or use the YouTube Music desktop app.
 * **Volume − / +** change the music app's volume in steps that follow loudness, and never go all the way to silent (use ⏯ for that). This is the app's slider in the Windows volume mixer, so the music app's own slider won't move. When WoW closes, the volume goes back to where it was.
+* **Mute** (a keybind or `/mb mute`) mutes and unmutes the music app the same way, and it's unmuted again when WoW closes.
 * YouTube Music installed from Chrome or Edge plays through the browser, which Windows can't adjust on its own, so the volume buttons leave it alone. The YouTube Music desktop app works.
 
 ---
@@ -137,6 +138,8 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 | `/mb help` | List commands |
 | `/mb config` | Open the settings window (or click the cog) |
 | `/mb compact` | Switch between full and compact view |
+| `/mb mute` | Mute or unmute your music app |
+| `/mb download` | Show the companion app download link |
 | `/mb welcome` | Show the first-run tips window again |
 | `/mb updated` | Show the "MusicBridge was updated" reminder again |
 | `/mb lock` | Lock or unlock window dragging |

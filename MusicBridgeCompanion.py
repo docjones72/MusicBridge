@@ -34,7 +34,7 @@ if sys.stderr is None:
 #   * controls Spotify through Windows' media-session API.
 # The addon decides on its own when to load the next slot.
 
-APP_VERSION = "1.1.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+APP_VERSION = "1.1.1"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
 
 # Update check: asks GitHub once at start and then once a day whether a newer
 # release exists. Nothing about the user or the game is sent. Turn it off from
@@ -1266,10 +1266,11 @@ def _process_exe_name(pid):
         kernel32.CloseHandle(handle)
 
 
-def change_app_volume(source, direction, target=None):
+def change_app_volume(source, direction, target=None, mute=None):
     """Step the music app's volume up (+1) or down (-1), just read it (0), or
-    set it to `target` (0.0-1.0). Returns the level, or None if the app has no
-    audio session right now."""
+    set it to `target` (0.0-1.0, which also unmutes). With mute="toggle" it
+    mutes or unmutes instead and returns "muted" or "unmuted". Returns None if
+    the app has no audio session right now."""
     names = {n.lower() for n in source_info(source)["processes"]}
     ole32 = ctypes.windll.ole32
     ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already set up
@@ -1308,6 +1309,13 @@ def change_app_volume(source, direction, target=None):
                 _com_call(control, 0, ctypes.HRESULT, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(volume))
                 level = ctypes.c_float()
                 _com_call(volume, 4, ctypes.HRESULT, ctypes.byref(level))  # GetMasterVolume
+                if mute == "toggle":
+                    muted = wintypes.BOOL()
+                    _com_call(volume, 6, ctypes.HRESULT, ctypes.byref(muted))  # GetMute
+                    now_muted = not muted.value
+                    _com_call(volume, 5, ctypes.HRESULT, wintypes.BOOL(now_muted), ctypes.c_void_p(None))  # SetMute
+                    new_level = "muted" if now_muted else "unmuted"
+                    continue
                 if target is not None:
                     new = min(1.0, max(0.0, float(target)))
                 elif direction == 0:
@@ -1316,6 +1324,8 @@ def change_app_volume(source, direction, target=None):
                 else:
                     new = next_volume_level(level.value, direction)
                 _com_call(volume, 3, ctypes.HRESULT, ctypes.c_float(new), ctypes.c_void_p(None))  # SetMasterVolume
+                if target is not None:
+                    _com_call(volume, 5, ctypes.HRESULT, wintypes.BOOL(False), ctypes.c_void_p(None))  # SetMute
                 new_level = new
             finally:
                 _com_release(volume)
@@ -2507,7 +2517,28 @@ class CompanionAppUI:
                                 action = "volume_up"
                             elif avg_r > 180 and avg_g > 180 and avg_b > 180:
                                 action = "volume_down"
-                            if action in ("volume_up", "volume_down"):
+                            # Magenta: mute. Tight limits, because idle colors can be
+                            # high in red and blue too (their blue never passes 234).
+                            elif avg_r > 245 and avg_g < 10 and avg_b > 245:
+                                action = "mute"
+                            if action == "mute":
+                                source = self.music_source
+                                try:
+                                    loop_ = asyncio.get_running_loop()
+                                    await loop_.run_in_executor(None, remember_volume_before_change, source)
+                                    state = await loop_.run_in_executor(
+                                        None, lambda: change_app_volume(source, 0, mute="toggle"))
+                                    name = source_info(source)["name"]
+                                    if state is None:
+                                        log_msg(f"Mute: no {name} audio playing to mute.")
+                                    else:
+                                        log_msg(f"{name} {state}.")
+                                        self.set_status_text(f"Status: {name} {state}")
+                                except Exception:
+                                    log_msg("Mute failed:\n" + traceback.format_exc())
+                                await asyncio.sleep(0.35)
+                                rgb = None
+                            elif action in ("volume_up", "volume_down"):
                                 direction = 1 if action == "volume_up" else -1
                                 source = self.music_source
                                 try:
