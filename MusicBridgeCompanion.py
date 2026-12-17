@@ -54,6 +54,16 @@ STATUS_FILE = "status.tga"
 # the addon the companion draws white text (older companions drew green titles).
 INK = (255, 255, 255, 255)
 INK_FILE = "ink.tga"
+# Tells the addon which companion version is installed, through the image's
+# size (the addon can't read pixel colours): width = 100*major + minor,
+# height = patch + 1. Example: 1.1.1 -> 101 x 2.
+VERSION_FILE = "version.tga"
+
+
+def version_image_size(version=None):
+    parts = [int(p) for p in (version or APP_VERSION).split(".")[:3]]
+    parts += [0] * (3 - len(parts))
+    return 100 * parts[0] + parts[1], parts[2] + 1
 
 # Compact view image (slot_<n>c.tga), read by the addon's small square view.
 # Four 16 px rows: title fixed, title scrolling, artist fixed, artist scrolling.
@@ -886,6 +896,14 @@ def set_companion_status(slots_dir, active):
         try:
             img = Image.new("RGBA", (8, 8), (29, 185, 84, 255))
             img.save(status_path, format="TGA")
+            version_path = os.path.join(slots_dir, VERSION_FILE)
+            try:
+                with Image.open(version_path) as old:
+                    current = old.size
+            except Exception:
+                current = None
+            if current != version_image_size():
+                Image.new("RGBA", version_image_size(), (0, 0, 0, 0)).save(version_path, format="TGA")
             ink_path = os.path.join(slots_dir, INK_FILE)
             if not os.path.exists(ink_path):
                 Image.new("RGBA", (4, 2), INK).save(ink_path, format="TGA")
