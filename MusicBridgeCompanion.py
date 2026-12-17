@@ -931,6 +931,30 @@ def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
         log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
 
 
+def blank_unseen_slots(slots_dir, keep_slot=None, log_fn=None):
+    """Blank every slot except the one the addon is showing.
+
+    Used when the companion stops or quits while WoW is still open. WoW has
+    already cached the slots it loaded, so rewriting them changes nothing in
+    game, but the slots it has not loaded yet would otherwise still hold songs
+    from earlier sessions. Blank slots let the addon tell that the companion
+    is not running.
+    """
+    log_fn = log_fn or log_msg
+    count = 0
+    for i in range(1, MAX_SLOTS + 1):
+        if i == keep_slot:
+            continue
+        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
+            try:
+                if os.path.getsize(path) > 100:
+                    write_blank_slot(path)
+                    count += 1
+            except OSError:
+                pass
+    log_fn(f"Blanked {count} old song images (kept slot {keep_slot}).")
+
+
 def reset_pool_if_safe(slots_dir):
     """Blank all slot textures, but only while WoW is not running.
 
@@ -2397,9 +2421,13 @@ class CompanionAppUI:
         except Exception:
             log_msg("Restoring the volume on quit failed:\n" + traceback.format_exc())
 
-        # Clear slot textures and the status file on close (only while WoW is closed).
+        # Clear slot textures and the status file on close. While WoW is open,
+        # only the slots it hasn't loaded yet are blanked.
         try:
-            reset_pool_if_safe(self.slots_dir)
+            if is_wow_open(max_age=0):
+                blank_unseen_slots(self.slots_dir, getattr(self, "last_seen_slot", None))
+            else:
+                reset_pool_if_safe(self.slots_dir)
             set_companion_status(self.slots_dir, False)
         except Exception:
             log_msg("Cleanup on close failed:\n" + traceback.format_exc())
@@ -2487,6 +2515,10 @@ class CompanionAppUI:
                         else:
                             set_companion_status(active_slots_dir, False)
                             has_unflushed_change = False
+                            if is_wow_open(max_age=0):
+                                await asyncio.get_running_loop().run_in_executor(
+                                    None, blank_unseen_slots, active_slots_dir, last_seen_slot)
+                                staged.clear()
                             self.set_start_spotify_visible(False)
                             self.set_status_text("Status: Stopped")
 
@@ -2644,6 +2676,7 @@ class CompanionAppUI:
                             if last_seen_slot is not None and slot_now < last_seen_slot - 100:
                                 log_msg("Addon slot counter restarted (UI reloaded).")
                             last_seen_slot = slot_now
+                            self.last_seen_slot = slot_now
 
                         if last_seen_slot is not None and committed_data is not None:
                             title, artist, cover_bytes = committed_data
@@ -2697,6 +2730,7 @@ class CompanionAppUI:
                         set_companion_status(active_slots_dir, False)
                         staged.clear()
                         last_seen_slot = None
+                        self.last_seen_slot = None
                         wow_open_since = None
                         log_msg("WoW Forever closed: reset all slot textures to blank.")
                     wow_was_open = wow_now_open
