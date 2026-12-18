@@ -19,6 +19,6 @@ New options, better setup help, and fixes. Update **both** the addon (CurseForge
 Start the new companion app first, then restart WoW once (a `/reload` isn't enough the first time).
 
 ## Checksum
-SHA-256 of `MusicBridgeCompanion.exe`: filled in once GitHub builds it.
+SHA-256 of `MusicBridgeCompanion.exe`: `c75a6ad35b2136329a079eacda5c50962d4e856bf180c8e1c79b2846e8693c7d`
 
 Questions or problems: the MusicBridge Discord, #help.
