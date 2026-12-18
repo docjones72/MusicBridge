@@ -4,7 +4,7 @@
 
 **Created by:** Docjones72
 **Support & Feedback:** [Discord](https://discord.gg/WDmQR4nfG9) (`#help`)
-**Version:** 1.1.0 (addon and companion app)  |  **License:** MIT
+**Version:** 1.2.0 (addon and companion app)  |  **License:** MIT
 
 Display the song you're playing in **Spotify, Apple Music or YouTube Music** (title and artist) inside **World of Warcraft: Forever**, and control playback and music volume using in-game buttons, a minimap button, or custom keybinds — no Alt-Tabbing required.
 
@@ -139,7 +139,7 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 | `/mb config` | Open the settings window (or click the cog) |
 | `/mb compact` | Switch between full and compact view |
 | `/mb mute` | Mute or unmute your music app |
-| `/mb download` | Show the companion app download link |
+| `/mb download` | Open the companion app download window |
 | `/mb welcome` | Show the first-run tips window again |
 | `/mb updated` | Show the "MusicBridge was updated" reminder again |
 | `/mb lock` | Lock or unlock window dragging |
@@ -147,7 +147,7 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 | `/mb minimap` | Show or hide the minimap button |
 | `/mb auto <seconds>` | Set the auto-refresh timer (minimum 5, `0` = off) |
 | `/mb status` | Show the addon version, current slot, pool usage, and timer |
-| `/mb version` | Show the addon version |
+| `/mb version` | Show the addon and companion app versions |
 | `/mb sync` | Load the next slot now |
 | `/mb reset` | Reset opacity, compact view and the minimap button |
 
@@ -156,10 +156,11 @@ After a `/reload` the counter starts again from the beginning. Logging out and b
 ## Troubleshooting
 
 * **Companion says "Can't see the addon":** make sure MusicBridge is enabled on WoW's **AddOns** screen, then `/reload`.
+* **The window says the companion isn't running:** start `MusicBridgeCompanion.exe`, then press play or skip in game.
 * **Nothing shows up:** Make sure the companion is running and your music app is playing. Run `/reload` once. Check that nothing covers the top-left corner of the screen, and that WoW runs on your primary monitor in windowed or borderless mode.
 * **Old song still showing:** `/reload`. WoW can hold a cached image until the UI reloads.
 * **Window is blank after a `/reload`, relog, or starting the companion late:** wait for the next refresh, or press **Next**.
-* **Something else is wrong:** post the last lines of `%APPDATA%\SpotifyBridgeCompanion\companion.log` in **#help** on the [Discord](https://discord.gg/WDmQR4nfG9), and include the addon version (`/mb version`) and the companion version (shown in its window title).
+* **Something else is wrong:** post the last lines of `%APPDATA%\SpotifyBridgeCompanion\companion.log` in **#help** on the [Discord](https://discord.gg/WDmQR4nfG9), and include the addon version (`/mb version`) and the companion version (`/mb version` shows both).
 
 ---
 

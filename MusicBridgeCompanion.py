@@ -34,7 +34,7 @@ if sys.stderr is None:
 #   * controls Spotify through Windows' media-session API.
 # The addon decides on its own when to load the next slot.
 
-APP_VERSION = "1.1.1"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+APP_VERSION = "1.2.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
 
 # Update check: asks GitHub once at start and then once a day whether a newer
 # release exists. Nothing about the user or the game is sent. Turn it off from
@@ -56,7 +56,7 @@ INK = (255, 255, 255, 255)
 INK_FILE = "ink.tga"
 # Tells the addon which companion version is installed, through the image's
 # size (the addon can't read pixel colours): width = 100*major + minor,
-# height = patch + 1. Example: 1.1.1 -> 101 x 2.
+# height = patch + 1. Example: 1.2.0 -> 102 x 1.
 VERSION_FILE = "version.tga"
 
 
