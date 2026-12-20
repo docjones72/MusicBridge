@@ -41,8 +41,9 @@ jobs:
         run: |
           $m = Select-String -Path MusicBridgeCompanion.py -Pattern '^APP_VERSION\s*=\s*"([0-9.]+)"'
           $app = $m.Matches[0].Groups[1].Value
-          $tag = "${{ github.ref_name }}".TrimStart('v')
-          if ($app -ne $tag) { throw "Tag v$tag does not match APP_VERSION $app" }
+          # A beta tag such as v1.3.0-beta.1 is checked against 1.3.0.
+          $tag = ("${{ github.ref_name }}".TrimStart('v') -split '-')[0]
+          if ($app -ne $tag) { throw "Tag ${{ github.ref_name }} does not match APP_VERSION $app" }
 
       - name: Build one-file exe
         run: python build_exe.py

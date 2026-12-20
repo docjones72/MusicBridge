@@ -34,7 +34,7 @@ if sys.stderr is None:
 #   * controls Spotify through Windows' media-session API.
 # The addon decides on its own when to load the next slot.
 
-APP_VERSION = "1.2.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+APP_VERSION = "1.3.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
 
 # Update check: asks GitHub once at start and then once a day whether a newer
 # release exists. Nothing about the user or the game is sent. Turn it off from
