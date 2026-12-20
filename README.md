@@ -4,7 +4,7 @@
 
 **Created by:** Docjones72
 **Support & Feedback:** [Discord](https://discord.gg/WDmQR4nfG9) (`#help`)
-**Version:** 1.2.0 (addon and companion app)  |  **License:** MIT
+**Version:** addon 1.3.0, companion app 1.2.0  |  **License:** MIT  |  [Code signing policy](CODE_SIGNING_POLICY.md)
 
 Display the song you're playing in **Spotify, Apple Music or YouTube Music** (title and artist) inside **World of Warcraft: Forever**, and control playback and music volume using in-game buttons, a minimap button, or custom keybinds — no Alt-Tabbing required.
 
@@ -176,6 +176,14 @@ python build_exe.py --onedir              # or a folder build in dist\onedir\
 ```
 
 Official builds are made by GitHub Actions from this repository (see `.github/workflows/build.yml`), so each download can be traced back to the source code here.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+Only the companion app is signed, and only builds made by GitHub Actions from this repository. Who can approve signing, and what the app does and doesn't send over the network, is in the [code signing policy](CODE_SIGNING_POLICY.md).
 
 ---
 

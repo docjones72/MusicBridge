@@ -3,6 +3,13 @@
 # Runs when you start it by hand (Actions tab -> Build companion -> Run workflow)
 # or when you push a version tag such as v1.0.1. It only uploads build files to
 # the run's page; it does not create a release or publish anything.
+#
+# Code signing (SignPath, see CODE_SIGNING_POLICY.md): switched off until the
+# repository variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN
+# are set (Settings -> Secrets and variables -> Actions). When they are, the
+# one-file exe is sent to SignPath, waits for the maintainer to approve the
+# request on signpath.io, and the signed exe replaces the unsigned one before
+# the checksums are written.
 name: Build companion
 
 on:
@@ -39,6 +46,46 @@ jobs:
 
       - name: Build one-file exe
         run: python build_exe.py
+
+      - name: Read app version
+        id: version
+        shell: pwsh
+        run: |
+          $m = Select-String -Path MusicBridgeCompanion.py -Pattern '^APP_VERSION\s*=\s*"([0-9.]+)"'
+          "app=$($m.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload unsigned exe for signing
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: dist/MusicBridgeCompanion.exe
+          if-no-files-found: error
+
+      - name: Sign exe with SignPath (waits for approval)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MusicBridge
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.app) }}
+
+      - name: Use the signed exe
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Copy-Item dist/signed/MusicBridgeCompanion.exe dist/MusicBridgeCompanion.exe -Force
+          $sig = Get-AuthenticodeSignature dist/MusicBridgeCompanion.exe
+          if ($sig.Status -ne 'Valid') { throw "Signature check failed: $($sig.Status)" }
+          "Signed by: $($sig.SignerCertificate.Subject)"
 
       - name: Build folder version
         run: python build_exe.py --onedir
