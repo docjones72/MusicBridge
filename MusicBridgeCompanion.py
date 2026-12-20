@@ -117,6 +117,7 @@ WOW_PROCESS_NAMES = {
     "wow.exe",
     "wow_forever.exe",
     "wowforever.exe",
+    "wowclassic.exe",
 }
 SPOTIFY_PROCESS_NAMES = {
     "spotify.exe",
@@ -823,18 +824,80 @@ def _normalize_addon_selection(selected_path):
     return norm
 
 
+DEFAULT_WOW_ROOT = r"C:\Program Files (x86)\World of Warcraft"
+# Preferred order when several games have the addon and none is running.
+GAME_FOLDER_ORDER = ["_forever_", "_retail_", "_classic_era_", "_anniversary_", "_classic_"]
+
+
+def wow_install_roots():
+    """Every World of Warcraft install folder we can find (registry first)."""
+    roots = []
+    for key_path in (r"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft",
+                     r"SOFTWARE\Blizzard Entertainment\World of Warcraft"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+                path = winreg.QueryValueEx(key, "InstallPath")[0]
+        except OSError:
+            continue
+        path = os.path.normpath(path)
+        # InstallPath can point at a game folder such as ..._retail_; use its parent.
+        name = os.path.basename(path)
+        if name.startswith("_") and name.endswith("_"):
+            path = os.path.dirname(path)
+        roots.append(path)
+    roots.append(DEFAULT_WOW_ROOT)
+    unique = []
+    for r in roots:
+        if os.path.isdir(r) and os.path.normcase(r) not in [os.path.normcase(u) for u in unique]:
+            unique.append(r)
+    return unique
+
+
+def _addon_dir_in(game_dir):
+    d = os.path.join(game_dir, "Interface", "AddOns", "SpotifyBridge")
+    return d if os.path.isfile(os.path.join(d, "SpotifyBridge.lua")) else None
+
+
+def find_all_addon_folders():
+    """The MusicBridge addon folder of every installed game that has it."""
+    found = []
+    for root in wow_install_roots():
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        games = [n for n in names if n.startswith("_") and n.endswith("_")]
+        games.sort(key=lambda n: (GAME_FOLDER_ORDER.index(n) if n in GAME_FOLDER_ORDER else 99, n))
+        for game in games:
+            d = _addon_dir_in(os.path.join(root, game))
+            if d:
+                found.append(d)
+    return found
+
+
+def running_wow_addon_folder():
+    """The addon folder of the WoW game that is running right now, if it has the addon."""
+    for pid in sorted(get_process_state(max_age=0)[0]):
+        exe = _process_image_path(pid)
+        if exe:
+            d = _addon_dir_in(os.path.dirname(exe))
+            if d:
+                return d
+    return None
+
+
 def find_addon_folder(parent=None, force_prompt=False):
     if not force_prompt:
+        running = running_wow_addon_folder()
+        if running:
+            save_addon_dir(running)
+            return running
+
         saved = load_saved_addon_dir()
         if saved and os.path.isfile(os.path.join(saved, "SpotifyBridge.lua")):
             return saved
 
-        common_paths = [
-            r"C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge",
-            r"C:\Program Files (x86)\World of Warcraft\_classic_\Interface\AddOns\SpotifyBridge",
-            r"C:\Program Files (x86)\World of Warcraft\_retail_\Interface\AddOns\SpotifyBridge",
-        ]
-        for p in common_paths:
+        for p in find_all_addon_folders():
             if os.path.isdir(p) and os.path.isfile(os.path.join(p, "SpotifyBridge.lua")):
                 save_addon_dir(p)
                 return p
@@ -1296,7 +1359,8 @@ def _com_release(obj):
         _com_call(obj, 2, ctypes.c_ulong)
 
 
-def _process_exe_name(pid):
+def _process_image_path(pid):
+    """Full path of a process's exe, or "" if Windows won't say."""
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
@@ -1305,10 +1369,14 @@ def _process_exe_name(pid):
         buf = ctypes.create_unicode_buffer(1024)
         size = ctypes.c_uint32(len(buf))
         if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-            return os.path.basename(buf.value).lower()
+            return buf.value
         return ""
     finally:
         kernel32.CloseHandle(handle)
+
+
+def _process_exe_name(pid):
+    return os.path.basename(_process_image_path(pid)).lower()
 
 
 def change_app_volume(source, direction, target=None, mute=None):
@@ -2289,6 +2357,19 @@ class CompanionAppUI:
                 parent=self.root,
             )
 
+    def _prepare_other_games(self, active_slots_dir):
+        """Create the blank slot files in every other game that has the addon."""
+        for addon_dir in find_all_addon_folders():
+            slots = get_slots_dir(addon_dir)
+            if os.path.normcase(slots) == os.path.normcase(active_slots_dir):
+                continue
+            try:
+                ensure_texture_pool(slots, force_reset=False)
+                # Text colour and version images, so the addon has them when that game starts.
+                set_companion_status(slots, True)
+            except Exception:
+                log_msg(f"Could not prepare {slots}:\n" + traceback.format_exc())
+
     def change_addon_folder(self):
         new_dir = find_addon_folder(parent=self.root, force_prompt=True)
         if not new_dir:
@@ -2469,6 +2550,7 @@ class CompanionAppUI:
         set_companion_status(active_slots_dir, True)
         last_status_write = time.monotonic()
         log_msg(f"Connected to Slots folder: {active_slots_dir}")
+        self._prepare_other_games(active_slots_dir)
 
         last_track = None
         latest_track_data = None   # newest track seen (may still be settling)
@@ -2482,8 +2564,11 @@ class CompanionAppUI:
         last_idle_read = 0.0
         last_flash, last_flash_time = None, 0.0
         has_unflushed_change = False
-        wow_was_open = is_wow_open(max_age=0)
-        wow_open_since = time.monotonic() if wow_was_open else None
+        # Start as "closed" so a game that is already open is picked up on the
+        # first pass, and the app switches to that game's folder.
+        wow_was_open = False
+        wow_open_since = None
+        wow_pids_seen = set()      # game processes seen last pass; a change means a different game
         warned_no_readback = False
         current_source = self.music_source
         spotify_was_open = self._source_running(current_source, max_age=0)
@@ -2735,9 +2820,30 @@ class CompanionAppUI:
                             self.set_status_text("Status: Can't see the addon. Is MusicBridge enabled in game?")
                             self.root.after(0, self._notify_addon_not_seen)
 
-                    wow_now_open = is_wow_open()
-                    if wow_now_open and not wow_was_open:
-                        log_msg("WoW Forever detected as open.")
+                    wow_pids_now = get_process_state()[0]
+                    wow_now_open = bool(wow_pids_now)
+                    game_changed = wow_now_open and wow_was_open and wow_pids_now != wow_pids_seen
+                    wow_pids_seen = wow_pids_now
+                    if wow_now_open and (not wow_was_open or game_changed):
+                        log_msg("WoW detected as open." if not game_changed else "A different WoW game is running.")
+                        # Follow the game that was started: write to its addon folder.
+                        game_addon = running_wow_addon_folder()
+                        if game_addon:
+                            game_slots = get_slots_dir(game_addon)
+                            if os.path.normcase(game_slots) != os.path.normcase(active_slots_dir):
+                                old_slots = active_slots_dir
+                                set_companion_status(old_slots, False)
+                                if game_changed:
+                                    # The old game closed while the new one opened: blank its songs.
+                                    ensure_texture_pool(old_slots, force_reset=True)
+                                active_slots_dir = game_slots
+                                self.slots_dir = game_slots
+                                ensure_texture_pool(active_slots_dir, force_reset=False)
+                                staged.clear()
+                                has_unflushed_change = False
+                                save_addon_dir(game_addon)
+                                self.root.after(0, lambda d=game_slots: self.path_var.set(self._folder_label_text(d)))
+                                log_msg(f"Switched to the running game's Slots folder: {active_slots_dir}")
                         wow_open_since = time.monotonic()
                         warned_no_readback = False
                         if is_running:
@@ -2750,7 +2856,7 @@ class CompanionAppUI:
                         last_seen_slot = None
                         self.last_seen_slot = None
                         wow_open_since = None
-                        log_msg("WoW Forever closed: reset all slot textures to blank.")
+                        log_msg("WoW closed: reset all slot textures to blank.")
                     wow_was_open = wow_now_open
 
                     # Volume changed in game: put it back once WoW is closed.
