@@ -17,6 +17,6 @@ Start the new companion app first, then restart WoW once (a `/reload` isn't enou
 `MusicBridgeCompanion.exe` below. It is not code-signed yet, so Windows SmartScreen may warn you: choose **More info > Run anyway**.
 
 ## Checksum
-SHA-256 of `MusicBridgeCompanion.exe`: `CHECKSUM`
+SHA-256 of `MusicBridgeCompanion.exe`: `227b0650507d85bc4afdff52ebfac482f7b36c5625ac2d313ceef3818fc967ef`
 
 Questions or problems: the MusicBridge Discord, #help.
