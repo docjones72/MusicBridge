@@ -19,7 +19,6 @@ Known limitations, not bugs:
 
 ## Skins and window customization
 
-- Built-in skins, for example Default, Dark, Parchment and Minimal.
 - Choose the font, text size and colors.
 - Change the border and background.
 - Resize the window.
@@ -27,13 +26,15 @@ Known limitations, not bugs:
 ## Ideas for later
 
 - A "Report a problem" button that gathers the companion's log for #bug-reports.
-- Album art in the song window.
 - A small "now playing" popup when the song changes.
 
 ---
 
 ## Done
 
+- **Album art, song time and a progress bar.**
+- **Every WoW version:** Forever, retail, Classic Era, Anniversary and Mists of Pandaria Classic.
+- **Skins:** eight built-in looks.
 - **More music sources:** Spotify, Apple Music and YouTube Music, picked in the companion.
 - **In-game settings window:** opacity, compact view, lock, minimap button, combat mode and refresh timer.
 - **Compact view** with scrolling song titles.

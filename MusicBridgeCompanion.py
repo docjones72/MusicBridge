@@ -1,7 +1,7 @@
 import asyncio
 import ctypes
 from ctypes import wintypes
-from datetime import datetime
+from datetime import datetime, timezone
 import io
 import json
 import logging
@@ -17,7 +17,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import winreg
-from PIL import Image, ImageDraw, ImageFont, ImageGrab
+from PIL import Image, ImageDraw, ImageFont, ImageGrab, ImageOps
 from winsdk.windows.media.control import (
     GlobalSystemMediaTransportControlsSessionManager as MediaManager
 )
@@ -34,7 +34,7 @@ if sys.stderr is None:
 #   * controls Spotify through Windows' media-session API.
 # The addon decides on its own when to load the next slot.
 
-APP_VERSION = "1.3.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
+APP_VERSION = "1.4.0"  # keep in step with ADDON_VERSION in SpotifyBridge.lua
 
 # Update check: asks GitHub once at start and then once a day whether a newer
 # release exists. Nothing about the user or the game is sent. Turn it off from
@@ -73,6 +73,22 @@ def version_image_size(version=None):
 COMPACT_W, COMPACT_ROW_H = 1024, 16
 COMPACT_VIEW_PX = 150   # width the addon shows at once (1:1 in game)
 COMPACT_GAP_PX = 40     # space between repeats of scrolling text
+
+# Album art (slot_<n>a.tga): a small square cover, or a 1x1 blank without one.
+ART_SIZE = 128
+ART_CHECK_DELAYS = (0.0, 1.0, 3.0)  # the cover often arrives a moment after the title
+
+# Song time, sent through image sizes like the version number. A number v is an
+# image (v % 1024) + 1 wide and v // 1024 + 1 high.
+#   slot_<n>d.tga: song length in seconds; 8 rows taller while playing.
+#   slot_<n>p.tga: playing: the clock time the song started, modulo 8192.
+#                  paused:  the position in seconds.
+# With a start time the addon can count by itself, so the file stays right
+# however long it waits to be loaded.
+TIME_UNIT = 1024
+TIME_LIMIT = 8192            # longer than this (2h16m): no song time
+TIME_PLAYING_ROWS = 8
+TIME_CHANGE_SECONDS = 1.5    # smaller differences are just rounding
 STATUS_INTERVAL_SECONDS = 2.0
 DEBOUNCE_SECONDS = 0.35
 POLL_INTERVAL_SECONDS = 0.5
@@ -980,36 +996,65 @@ def set_companion_status(slots_dir, active):
             pass
 
 
+def _blank_image_bytes():
+    buf = io.BytesIO()
+    Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(buf, format="TGA")
+    return buf.getvalue()
+
+
+BLANK_BYTES = _blank_image_bytes()
+SLOT_FILE_KINDS = ("", "c", "a", "d", "p")  # full, compact, art, song length, song start
+
+
 def write_blank_slot(path):
-    """A 1x1 transparent TGA (about 30 bytes) -- unused slots cost almost no disk."""
-    Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(path, format="TGA")
+    """A 1x1 transparent TGA (about 50 bytes) -- unused slots cost almost no disk."""
+    with open(path, "wb") as f:
+        f.write(BLANK_BYTES)
+
+
+def slot_path(slots_dir, slot, kind=""):
+    return os.path.join(slots_dir, f"slot_{slot}{kind}.tga")
 
 
 def compact_slot_path(slots_dir, slot):
-    return os.path.join(slots_dir, f"slot_{slot}c.tga")
+    return slot_path(slots_dir, slot, "c")
 
 
 def blank_slot_files(slots_dir, slot):
-    """Blank both images of a slot (full view and compact view)."""
-    write_blank_slot(os.path.join(slots_dir, f"slot_{slot}.tga"))
-    write_blank_slot(compact_slot_path(slots_dir, slot))
+    """Blank every image of a slot."""
+    for kind in SLOT_FILE_KINDS:
+        write_blank_slot(slot_path(slots_dir, slot, kind))
+
+
+def _file_sizes(folder):
+    """{file name: size} for a folder, read in one go (much faster than asking per file)."""
+    try:
+        with os.scandir(folder) as entries:
+            return {e.name: e.stat().st_size for e in entries}
+    except OSError:
+        return {}
 
 
 def ensure_texture_pool(slots_dir, force_reset=False, log_fn=None):
     log_fn = log_fn or log_msg
     action = "Resetting" if force_reset else "Checking"
     log_fn(f"{action} {MAX_SLOTS} texture slots in {slots_dir}...")
-    reset_count = 0
+    sizes = _file_sizes(slots_dir)
+    written = 0
     for i in range(1, MAX_SLOTS + 1):
-        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
-            if force_reset or not os.path.exists(path):
-                try:
-                    write_blank_slot(path)
-                    reset_count += 1
-                except OSError as e:
-                    log_fn(f"Could not write {path}: {e}")
-    if force_reset:
-        log_fn(f"Cleared {reset_count}/{MAX_SLOTS * 2} slot textures in {slots_dir}.")
+        for kind in SLOT_FILE_KINDS:
+            size = sizes.get(f"slot_{i}{kind}.tga")
+            # Only a 1x1 image has exactly this size, so it is already blank.
+            if size == len(BLANK_BYTES) or (size is not None and not force_reset):
+                continue
+            path = slot_path(slots_dir, i, kind)
+            try:
+                write_blank_slot(path)
+                written += 1
+            except OSError as e:
+                log_fn(f"Could not write {path}: {e}")
+    if written:
+        log_fn(f"Wrote {written} blank slot images in {slots_dir}.")
 
 
 def blank_unseen_slots(slots_dir, keep_slot=None, log_fn=None):
@@ -1022,15 +1067,18 @@ def blank_unseen_slots(slots_dir, keep_slot=None, log_fn=None):
     is not running.
     """
     log_fn = log_fn or log_msg
+    sizes = _file_sizes(slots_dir)
     count = 0
     for i in range(1, MAX_SLOTS + 1):
         if i == keep_slot:
             continue
-        for path in (os.path.join(slots_dir, f"slot_{i}.tga"), compact_slot_path(slots_dir, i)):
+        for kind in SLOT_FILE_KINDS:
+            size = sizes.get(f"slot_{i}{kind}.tga")
+            if size is None or size == len(BLANK_BYTES):
+                continue
             try:
-                if os.path.getsize(path) > 100:
-                    write_blank_slot(path)
-                    count += 1
+                write_blank_slot(slot_path(slots_dir, i, kind))
+                count += 1
             except OSError:
                 pass
     log_fn(f"Blanked {count} old song images (kept slot {keep_slot}).")
@@ -1155,8 +1203,8 @@ def _fit_text(draw, text, font, max_width):
     return text.rstrip() + "..."
 
 
-def render_song_tga(slots_dir, slot, title, artist, cover_bytes=None):
-    """Text-only song image (no album art). cover_bytes is accepted but ignored."""
+def render_song_tga(slots_dir, slot, title, artist):
+    """Song text for the full view, plus the compact view's image."""
     img = Image.new("RGBA", (TGA_W, TGA_H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -1216,6 +1264,89 @@ def render_compact_tga(slots_dir, slot, title, artist):
 
 
 
+def _without_spotify_frame(im):
+    """Spotify hands Windows a 300x300 picture: the cover with margins and its logo below.
+
+    Cut the cover out, but only when the left and right margins really are plain.
+    """
+    if im.size != (300, 300):
+        return im
+    for box in ((0, 0, 30, 300), (270, 0, 300, 300)):
+        if any(high - low > 12 for low, high in im.crop(box).getextrema()):
+            return im
+    return im.crop((33, 0, 267, 234))
+
+
+def make_art_image(cover_bytes, source):
+    """A square ART_SIZE cover from the player's picture, or None."""
+    if not cover_bytes:
+        return None
+    try:
+        with Image.open(io.BytesIO(cover_bytes)) as original:
+            im = original.convert("RGB")
+        if source == "spotify":
+            im = _without_spotify_frame(im)
+        return ImageOps.fit(im, (ART_SIZE, ART_SIZE), Image.LANCZOS).convert("RGBA")
+    except Exception as e:
+        log_msg(f"Album art could not be read: {e}")
+        return None
+
+
+def write_art(slots_dir, slot, art):
+    path = slot_path(slots_dir, slot, "a")
+    if art is None:
+        write_blank_slot(path)
+    else:
+        art.save(path, format="TGA")
+
+
+def time_image_size(value):
+    return value % TIME_UNIT + 1, value // TIME_UNIT + 1
+
+
+def time_image_sizes(timing):
+    """Sizes of the length and start images for (length, playing, start or position)."""
+    length, playing, value = timing
+    w, h = time_image_size(length)
+    return (w, h + (TIME_PLAYING_ROWS if playing else 0)), time_image_size(int(round(value)) % TIME_LIMIT)
+
+
+def write_song_time(slots_dir, slot, timing):
+    paths = slot_path(slots_dir, slot, "d"), slot_path(slots_dir, slot, "p")
+    if timing is None:
+        for path in paths:
+            write_blank_slot(path)
+        return
+    for path, size in zip(paths, time_image_sizes(timing)):
+        Image.new("RGBA", size, (0, 0, 0, 0)).save(path, format="TGA")
+
+
+def timing_changed(old, new):
+    if old is None or new is None:
+        return old is not new
+    return old[1] != new[1] or abs(old[0] - new[0]) > 1 or abs(old[2] - new[2]) > TIME_CHANGE_SECONDS
+
+
+def get_timing(session):
+    """(length, playing, start clock time or paused position), or None if unknown."""
+    try:
+        line = session.get_timeline_properties()
+        info = session.get_playback_info()
+        length = (line.end_time - line.start_time).total_seconds()
+        if not 1 <= length < TIME_LIMIT - 1:
+            return None
+        position = (line.position - line.start_time).total_seconds()
+        playing = int(info.playback_status) == 4
+        # Players report the position now and then, with the time they did so.
+        if playing and line.last_updated_time.year > 2000:
+            since = (datetime.now(timezone.utc) - line.last_updated_time).total_seconds()
+            position += max(0.0, since) * (info.playback_rate or 1.0)
+        position = min(max(position, 0.0), length)
+        return int(round(length)), playing, (time.time() - position) if playing else position
+    except Exception:
+        return None
+
+
 async def read_thumbnail_bytes(thumbnail_ref):
     if not thumbnail_ref:
         return None
@@ -1267,16 +1398,27 @@ def not_playing_text(source):
 
 
 async def get_track(source):
-    """(title, artist, cover, session_found) for the chosen music source."""
+    """(title, artist, timing, session_found) for the chosen music source."""
     sessions = await _source_sessions(source)
     for session in sessions:
         info = await session.try_get_media_properties_async()
         if info and (info.title or info.artist):
             title = info.title or "Unknown Track"
             artist = info.artist or "Unknown Artist"
-            return title, artist, None, True  # album art is not used
+            return title, artist, get_timing(session), True
 
     return "Not Playing", not_playing_text(source), None, bool(sessions)
+
+
+async def get_cover_bytes(source, title, artist):
+    """The current song's cover, or None if the player has moved on to another song."""
+    for session in await _source_sessions(source):
+        info = await session.try_get_media_properties_async()
+        if info and (info.title or info.artist):
+            if (info.title or "Unknown Track", info.artist or "Unknown Artist") != (title, artist):
+                return None
+            return await read_thumbnail_bytes(info.thumbnail)
+    return None
 
 
 async def control_player(action, source):
@@ -2556,7 +2698,13 @@ class CompanionAppUI:
         latest_track_data = None   # newest track seen (may still be settling)
         committed_data = None      # track that has settled and should be staged
         committed_version = 0      # bumps every time committed_data changes
-        staged = {}                # slot -> committed_version it was rendered for
+        staged = {}                # slot -> (song, art, time) versions it was written for
+        art = None                 # cover of the committed song (128x128 image)
+        art_bytes = None           # the player's picture it was made from
+        art_version = 0
+        art_checks = []            # times to look for the cover again
+        timing = None              # song length and position, see get_timing
+        timing_version = 0
         last_restore_try = 0.0
         last_seen_slot = None      # last slot read back from the addon's signal pixel
         last_poll = 0.0
@@ -2721,6 +2869,9 @@ class CompanionAppUI:
                         if not spotify_now_open:
                             if spotify_was_open:
                                 last_track = None
+                                if timing is not None:
+                                    timing = None
+                                    timing_version += 1
                                 has_unflushed_change = False
                             self.set_start_spotify_visible(self._can_start_source(source))
                             self.set_status_text(f"Status: {source_info(source)['name']} not running")
@@ -2737,23 +2888,27 @@ class CompanionAppUI:
                         if should_poll and (force_refresh or (now - last_poll >= POLL_INTERVAL_SECONDS)):
                             last_poll = time.monotonic()
                             try:
-                                title, artist, cover_bytes, found = await get_track(source)
+                                title, artist, new_timing, found = await get_track(source)
                                 self._source_session_seen = found
-                                track_key = (title, artist, cover_bytes is not None)
+                                if timing_changed(timing, new_timing):
+                                    timing = new_timing
+                                    timing_version += 1
+                                track_key = (title, artist)
                                 if force_refresh or track_key != last_track:
                                     last_track = track_key
-                                    latest_track_data = (title, artist, cover_bytes)
+                                    latest_track_data = (title, artist)
                                     if force_refresh:
                                         has_unflushed_change = False
                                         committed_data = latest_track_data
                                         committed_version += 1
                                         staged.clear()
+                                        art_checks = [now + d for d in ART_CHECK_DELAYS]
                                         if title != "Not Playing":
                                             self.append_song_history(title, artist)
                                         else:
                                             self.set_status_text("Status: Running")
                                         log_msg(
-                                            f"Refresh requested: {title} - {artist} (Art: {cover_bytes is not None})"
+                                            f"Refresh requested: {title} - {artist}"
                                         )
                                     else:
                                         last_change_time = time.monotonic()
@@ -2765,13 +2920,30 @@ class CompanionAppUI:
                             has_unflushed_change = False
                             committed_data = latest_track_data
                             committed_version += 1
-                            title, artist, cover_bytes = committed_data
+                            title, artist = committed_data
+                            if art is not None:
+                                art = None
+                                art_version += 1
+                            art_checks = [time.monotonic() + d for d in ART_CHECK_DELAYS]
                             if title != "Not Playing":
                                 self.append_song_history(title, artist)
-                            log_msg(
-                                f"Now Playing: {title} - {artist} (Art: {cover_bytes is not None})"
-                            )
+                            log_msg(f"Now Playing: {title} - {artist}")
 
+                        # Look for the cover now and twice more: some players still
+                        # hand out the previous song's cover right after a change.
+                        if art_checks and committed_data and time.monotonic() >= art_checks[0]:
+                            art_checks.pop(0)
+                            first_look = len(art_checks) == len(ART_CHECK_DELAYS) - 1
+                            try:
+                                found_bytes = await get_cover_bytes(source, *committed_data)
+                            except Exception as e:
+                                found_bytes = None
+                                log_msg(f"Album art error: {e}")
+                            unchanged = found_bytes == art_bytes
+                            if found_bytes and not (unchanged and (first_look or art is not None)):
+                                art_bytes = found_bytes
+                                art = make_art_image(found_bytes, source)
+                                art_version += 1
 
                         # ---- Keep the slots the addon will load next filled with the current song
                         slot_now = decode_slot(rgb)
@@ -2782,13 +2954,21 @@ class CompanionAppUI:
                             self.last_seen_slot = slot_now
 
                         if last_seen_slot is not None and committed_data is not None:
-                            title, artist, cover_bytes = committed_data
+                            title, artist = committed_data
+                            want = (committed_version, art_version, timing_version)
                             for i in range(1, STAGE_AHEAD + 1):
                                 target = ((last_seen_slot + i - 1) % MAX_SLOTS) + 1
-                                if staged.get(target) != committed_version:
-                                    render_song_tga(active_slots_dir, target, title, artist, cover_bytes)
-                                    staged[target] = committed_version
+                                have = staged.get(target) or (None, None, None)
+                                if have == want:
+                                    continue
+                                if have[0] != want[0]:
+                                    render_song_tga(active_slots_dir, target, title, artist)
                                     log_msg(f"[Slot {target}] Staged: {title} - {artist}")
+                                if have[1] != want[1]:
+                                    write_art(active_slots_dir, target, art)
+                                if have[2] != want[2]:
+                                    write_song_time(active_slots_dir, target, timing)
+                                staged[target] = want
 
                         # Shrink slots the addon has moved past back to a tiny blank.
                         if last_seen_slot is not None:

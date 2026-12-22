@@ -1,12 +1,12 @@
-# MusicBridge — WoW Forever Addon & Windows Companion
+# MusicBridge — WoW Addon & Windows Companion
 
 *Formerly SpotifyBridge.*
 
 **Created by:** Docjones72
 **Support & Feedback:** [Discord](https://discord.gg/WDmQR4nfG9) (`#help`)
-**Version:** addon 1.3.0, companion app 1.2.0  |  **License:** MIT  |  [Code signing policy](CODE_SIGNING_POLICY.md)
+**Version:** addon 1.5.0, companion app 1.4.0  |  **License:** MIT  |  [Code signing policy](CODE_SIGNING_POLICY.md)
 
-Display the song you're playing in **Spotify, Apple Music or YouTube Music** (title and artist) inside **World of Warcraft: Forever**, and control playback and music volume using in-game buttons, a minimap button, or custom keybinds — no Alt-Tabbing required.
+Display the song you're playing in **Spotify, Apple Music or YouTube Music** (title, artist, album art and song time) inside **World of Warcraft**, and control playback and music volume using in-game buttons, a minimap button, or custom keybinds — no Alt-Tabbing required. Works in **Forever, retail, Classic Era, Anniversary and Mists of Pandaria Classic**.
 
 ---
 
@@ -48,15 +48,15 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 
 ## Disclaimer & Important Notices
 
-* **Built for WoW Forever:** This addon is designed and tested specifically for the **WoW Forever** client (`_forever_`). Installing it into Retail or standard Classic folders is not supported.
+* **Supported WoW versions:** Forever, retail, Classic Era, Anniversary and Mists of Pandaria Classic. Versions other than Forever need companion app 1.4.0 or newer.
 * **Not Affiliated With Blizzard, Spotify, Apple or Google:** MusicBridge is an independent, fan-made community tool. It is not endorsed by, affiliated with, sponsored by, or reviewed or approved by Blizzard Entertainment, Spotify AB, Apple Inc. or Google LLC.
 * **How In-Game Communication Works (ToS Transparency):**
   * World of Warcraft addons cannot read external files while the game runs and cannot open network connections. The only way an addon can show outside content is an image file in its own folder. WoW also caches images by file path, so a changed file is not picked up until the UI reloads.
-  * To work within that, the companion app writes `.tga` song images into the addon's `Slots` folder ahead of time, using a pool of 4,000 numbered files (`slot_1.tga` … `slot_4000.tga`). The **addon itself** moves to the next slot on its own events: after you press Prev / Play / Next, when combat ends, after a loading screen, when chat messages arrive, and on an optional timer (default every 10 seconds). Unused slots are tiny blank 1x1 images.
+  * To work within that, the companion app writes `.tga` song images into the addon's `Slots` folder ahead of time, using a pool of 4,000 numbered files (`slot_1.tga` … `slot_4000.tga`). The **addon itself** moves to the next slot on its own events: after you press Prev / Play / Next, when combat ends, after a loading screen, when a song ends, and on an optional timer (default every 10 seconds). Unused slots are tiny blank 1x1 images. Each slot also has a small image with the album cover, and two blank images whose *sizes* tell the addon how long the song is and when it started.
   * The addon draws a `2x2` pixel square in the top-left corner of the game screen (`0,0`). While idle it shows the addon's current slot number as a color. When you click **Prev**, **Play**, **Next**, or volume **−** / **+** (or press a bound key), it briefly flashes red, green, blue, white, yellow or magenta instead. The companion app reads only those 4 screen pixels, and only to learn the current slot and to see those button presses.
   * The companion app controls your music app through the Windows media-session interface (play/pause, next, previous). Volume changes use the music app's own slider in the Windows volume mixer, never WoW's or your system volume, and the companion puts it back the way it was when WoW closes. It does not send any keyboard or mouse input to the game.
   * **Update check:** about once a day the companion asks GitHub for the latest release number, so it can tell you when an update is out. Nothing about you or the game is sent. Turn it off from the tray menu (**Check for updates**).
-  * **No Memory Reading or Game Injection:** MusicBridge never reads or modifies WoW's process memory, game files, or network packets. It does not use any game data such as your character, combat, chat contents, or inventory, and it never automates gameplay or character actions. The addon uses combat, loading-screen, and chat events only as a signal for *when* to load its next image.
+  * **No Memory Reading or Game Injection:** MusicBridge never reads or modifies WoW's process memory, game files, or network packets. It does not use any game data such as your character, chat, or inventory, and it never automates gameplay or character actions. The addon uses combat and loading-screen events only as a signal for *when* to load its next image.
 * **Windows SmartScreen / Antivirus Notice:** Because `MusicBridgeCompanion.exe` is distributed as a standalone Windows executable without paid EV signing, Windows Defender SmartScreen may display a prompt on first launch or new releases. Click **More info -> Run anyway** if you downloaded it from the official source. Each release lists the file's SHA-256 checksum; in PowerShell, `Get-FileHash .\MusicBridgeCompanion.exe` should print the same value.
 * **Use at Your Own Risk:** This software is provided "as is," without warranty of any kind.
 
@@ -65,7 +65,7 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 ## Where Files Go
 
 * **Companion App Folder (e.g., `C:\MusicBridgeCompanion\`):** Place `MusicBridgeCompanion.exe` in its own dedicated folder — not inside `Interface\AddOns\`.
-* **WoW Forever Addon Folder (`...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\`):** Installed and updated automatically via **CurseForge**. The folder keeps its original name, so existing installs and settings carry over.
+* **Addon Folder (for example `...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\`):** Installed and updated automatically via **CurseForge**. The folder keeps its original name, so existing installs and settings carry over.
 * **Companion Log (for troubleshooting):** `%APPDATA%\SpotifyBridgeCompanion\companion.log`
 
 ---
@@ -73,9 +73,9 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
 ## Installation & Setup
 
 ### 1. Install the Addon via CurseForge
-1. Open the **CurseForge** app and select your **World of Warcraft: Forever** profile/game directory.
+1. Open the **CurseForge** app and select the World of Warcraft version you play.
 2. Search for **MusicBridge** and click **Install**, or open the [MusicBridge CurseForge page](https://www.curseforge.com/wow/addons/spotifybridge).
-3. Launch **World of Warcraft: Forever** and confirm **MusicBridge** is enabled on the **AddOns** screen (or type `/reload` in chat).
+3. Launch the game and confirm **MusicBridge** is enabled on the **AddOns** screen (or type `/reload` in chat).
 
 ### 2. Install & Run `MusicBridgeCompanion.exe`
 1. Download `MusicBridgeCompanion.exe` from the [latest GitHub release](https://github.com/docjones72/MusicBridge/releases/latest) and place it in a dedicated folder on your PC (for example, `C:\MusicBridgeCompanion\MusicBridgeCompanion.exe`). Avoid running it out of a temporary browser download folder.
@@ -86,9 +86,18 @@ I got tired of Alt-Tabbing out of WoW every time I wanted to skip a song, pause,
    ```text
    ...\World of Warcraft\_forever_\Interface\AddOns\SpotifyBridge\Slots\
    ```
-6. The first time you run it, point the app at your `SpotifyBridge` addon folder if it can't find it.
+6. The companion finds the addon in every WoW version you have and follows whichever game you launch. If it can't find it, point the app at your `SpotifyBridge` addon folder.
 7. **Keep it out of the way:** minimize the companion and it hides in the system tray (the icons by the clock, or under the **^** arrow). Left-click the tray icon to bring the window back, or right-click it to quit. The window's **X** button asks whether to quit or minimize to the tray; tick **Remember my choice** to skip the question, and change it later from the tray menu.
 8. **Optional:** right-click the tray icon → **Start with Windows**, so it's always ready before you launch WoW. It starts quietly in the tray. Untick it to turn it off, or switch it off in Windows **Settings → Apps → Startup**.
+
+---
+
+## Album Art & Song Time
+
+* The window shows the album cover and a progress bar. Full view also shows the time played and the song's length.
+* Turn either one off in Settings (**Album art**, **Song time**).
+* Both need companion app 1.4.0 or newer. After updating, start the companion first, then restart WoW once.
+* If your music app doesn't report a cover or its position to Windows, you'll see a placeholder picture or no bar.
 
 ---
 
@@ -108,7 +117,7 @@ The song window refreshes when:
 
 * you press **Prev**, **Play**, or **Next** (about 2.5 seconds later, to let your music app change tracks),
 * combat ends, or you zone / pass a loading screen,
-* chat messages arrive or you send one (at most once every 15 seconds),
+* a song reaches its end,
 * the optional timer fires (default every **10 seconds**, change it with `/mb auto <seconds>`),
 * you show the window, or run `/mb sync`.
 
